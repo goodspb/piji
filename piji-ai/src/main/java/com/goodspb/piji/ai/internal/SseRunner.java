@@ -2,6 +2,7 @@ package com.goodspb.piji.ai.internal;
 
 import com.goodspb.piji.ai.AssistantStream;
 import com.goodspb.piji.ai.CancellationToken;
+import com.goodspb.piji.ai.RetryPolicy;
 import com.goodspb.piji.ai.StopReason;
 import java.io.IOException;
 import java.io.InputStream;
@@ -46,6 +47,7 @@ public final class SseRunner {
      * @param client the HTTP client
      * @param request builds the request; a {@link ProviderException} it throws ends the stream with that error
      * @param providerName the provider name used in error messages
+     * @param retry how failures before the response are retried
      * @param handlers creates the handler for the response
      */
     public static void run(
@@ -53,10 +55,11 @@ public final class SseRunner {
             HttpClient client,
             Supplier<HttpRequest> request,
             String providerName,
+            RetryPolicy retry,
             Function<AssistantStream, Handler> handlers) {
         CancellationToken cancel = stream.cancellation();
         try {
-            var response = Http.send(client, request.get(), cancel, providerName);
+            var response = Retry.send(client, request.get(), cancel, providerName, retry);
             Thread reader = Thread.currentThread();
             try (InputStream body = response.body();
                     var sse = new SseReader(body)) {

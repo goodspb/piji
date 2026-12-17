@@ -14,13 +14,16 @@ public final class ProviderException extends RuntimeException {
     /** The delay the provider asked for before a retry, if any. */
     private final transient @Nullable Duration retryAfter;
 
+    /** Whether trying again may succeed. */
+    private final boolean retryable;
+
     /**
      * Creates an exception for a failure that is not an HTTP error response.
      *
      * @param message what went wrong
      */
     public ProviderException(String message) {
-        this(message, 0, null);
+        this(message, 0, null, false);
     }
 
     /**
@@ -29,11 +32,22 @@ public final class ProviderException extends RuntimeException {
      * @param message what went wrong
      * @param status the HTTP status
      * @param retryAfter the delay the provider asked for, if any
+     * @param retryable whether trying again may succeed
      */
-    public ProviderException(String message, int status, @Nullable Duration retryAfter) {
+    public ProviderException(String message, int status, @Nullable Duration retryAfter, boolean retryable) {
         super(message);
         this.status = status;
         this.retryAfter = retryAfter;
+        this.retryable = retryable;
+    }
+
+    /**
+     * Returns whether trying the request again may succeed.
+     *
+     * @return {@code true} for retryable statuses or when the provider said so
+     */
+    public boolean retryable() {
+        return retryable;
     }
 
     /**

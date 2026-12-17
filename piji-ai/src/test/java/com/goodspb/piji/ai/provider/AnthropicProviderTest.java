@@ -119,8 +119,7 @@ class AnthropicProviderTest {
     @Test
     void requestHeadersOverrideModelHeaders() {
         server.fixture("text.sse");
-        var options = new StreamOptions("sk-test", null, null, ThinkingLevel.OFF, CancellationToken.none(),
-                Map.of("x-model-header", "request"));
+        var options = withKey().withHeaders(Map.of("x-model-header", "request"));
 
         drain(provider.stream(model, hello(), options));
 

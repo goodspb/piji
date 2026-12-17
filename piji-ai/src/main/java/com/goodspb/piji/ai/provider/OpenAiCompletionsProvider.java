@@ -76,6 +76,7 @@ public final class OpenAiCompletionsProvider implements ApiProvider {
                         client == null ? Http.sharedClient() : client,
                         () -> request(model, context, options),
                         "OpenAI-compatible",
+                        options.retry(),
                         out -> new OpenAiEvents(out, model)));
         return stream;
     }

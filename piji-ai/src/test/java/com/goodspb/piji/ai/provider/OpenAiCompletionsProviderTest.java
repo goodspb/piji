@@ -11,6 +11,7 @@ import com.goodspb.piji.ai.Context;
 import com.goodspb.piji.ai.InputType;
 import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.ModelCost;
+import com.goodspb.piji.ai.RetryPolicy;
 import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.StreamOptions;
 import com.goodspb.piji.ai.TextContent;
@@ -185,10 +186,13 @@ class OpenAiCompletionsProviderTest {
                 {"error":{"message":"Rate limit reached","type":"requests","code":"rate_limit_exceeded"}}""",
                 Map.of("retry-after", "2"));
 
-        var message = provider.stream(model("openai", false), hello(), withKey()).result();
+        var options = withKey().withRetry(RetryPolicy.NONE);
+
+        var message = provider.stream(model("openai", false), hello(), options).result();
 
         assertThat(message.errorMessage())
                 .isEqualTo("OpenAI-compatible API error 429 (requests): Rate limit reached");
+        assertThat(server.requests()).hasSize(1);
     }
 
     @Test

@@ -1,11 +1,15 @@
 package com.goodspb.piji.ai;
 
+import com.goodspb.piji.ai.internal.ApiKeys;
 import com.goodspb.piji.ai.provider.AnthropicProvider;
 import com.goodspb.piji.ai.provider.FauxProvider;
 import com.goodspb.piji.ai.provider.OpenAiCompletionsProvider;
 import java.util.EnumMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.function.UnaryOperator;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The entry point of the LLM API: routes each request to the {@link ApiProvider} of the model's
@@ -13,6 +17,11 @@ import java.util.Optional;
  *
  * <p>Instances are immutable and hold no global state, so tests and applications can each build their own
  * with different providers. {@link #defaults()} has the built-in providers.
+ *
+ * <p>A request without an API key gets one from the environment variable named after the model's provider
+ * ({@code ANTHROPIC_API_KEY}, {@code OPENAI_API_KEY}, {@code DEEPSEEK_API_KEY}, {@code DASHSCOPE_API_KEY},
+ * {@code MOONSHOT_API_KEY}, {@code OPENROUTER_API_KEY}, ...), else from the {@link ApiKeyResolver} given to
+ * the builder.
  *
  * <pre>{@code
  * PijiAi ai = PijiAi.defaults();
@@ -24,9 +33,13 @@ public final class PijiAi {
     private static final PijiAi DEFAULTS = builder().builtIns().build();
 
     private final Map<Api, ApiProvider> providers;
+    private final @Nullable ApiKeyResolver apiKeys;
+    private final UnaryOperator<@Nullable String> env;
 
-    private PijiAi(Map<Api, ApiProvider> providers) {
-        this.providers = providers.isEmpty() ? Map.of() : new EnumMap<>(providers);
+    private PijiAi(Builder builder) {
+        this.providers = builder.providers.isEmpty() ? Map.of() : new EnumMap<>(builder.providers);
+        this.apiKeys = builder.apiKeys;
+        this.env = builder.env;
     }
 
     /**
@@ -61,8 +74,14 @@ public final class PijiAi {
         if (provider == null) {
             return failed(model, options, "No provider registered for API " + model.api().id());
         }
+        StreamOptions resolved;
         try {
-            return provider.stream(model, context, options);
+            resolved = withApiKey(model, options);
+        } catch (RuntimeException e) {
+            return failed(model, options, "API key resolver failed for " + model.provider() + ": " + e.getMessage());
+        }
+        try {
+            return provider.stream(model, context, resolved);
         } catch (RuntimeException e) {
             // The provider broke its contract; keep ours.
             var stream = new AssistantStream(model, options.cancel());
@@ -106,6 +125,15 @@ public final class PijiAi {
         return Optional.ofNullable(providers.get(api));
     }
 
+    /** Fills in a missing key: environment variable first, then the resolver. */
+    private StreamOptions withApiKey(Model model, StreamOptions options) {
+        String key = ApiKeys.find(options.apiKey(), model.provider(), env);
+        if (key == null && apiKeys != null) {
+            key = apiKeys.apiKey(model.provider());
+        }
+        return key == null || key.equals(options.apiKey()) ? options : options.withApiKey(key);
+    }
+
     private static AssistantEventStream failed(Model model, StreamOptions options, String message) {
         var stream = new AssistantStream(model, options.cancel());
         stream.error(StopReason.ERROR, message);
@@ -118,6 +146,8 @@ public final class PijiAi {
     public static final class Builder {
 
         private final Map<Api, ApiProvider> providers = new EnumMap<>(Api.class);
+        private @Nullable ApiKeyResolver apiKeys;
+        private UnaryOperator<@Nullable String> env = System::getenv;
 
         private Builder() {}
 
@@ -144,12 +174,35 @@ public final class PijiAi {
         }
 
         /**
+         * Sets the resolver asked for keys that are neither passed with a request nor in the environment.
+         *
+         * @param apiKeys the resolver
+         * @return this builder
+         */
+        public Builder apiKeys(ApiKeyResolver apiKeys) {
+            this.apiKeys = Objects.requireNonNull(apiKeys, "apiKeys");
+            return this;
+        }
+
+        /**
+         * Replaces the environment variable lookup, for tests and embedding; the default reads the process
+         * environment.
+         *
+         * @param env looks up a variable; returns {@code null} for unset ones
+         * @return this builder
+         */
+        public Builder environment(UnaryOperator<@Nullable String> env) {
+            this.env = Objects.requireNonNull(env, "env");
+            return this;
+        }
+
+        /**
          * Builds the instance.
          *
          * @return the new instance
          */
         public PijiAi build() {
-            return new PijiAi(providers);
+            return new PijiAi(this);
         }
     }
 }

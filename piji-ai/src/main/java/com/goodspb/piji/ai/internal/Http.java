@@ -8,6 +8,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
@@ -78,7 +82,7 @@ public final class Http {
                 body = new String(in.readNBytes(MAX_ERROR_BODY * 4), StandardCharsets.UTF_8);
             }
             throw new ProviderException(
-                    errorMessage(providerName, status, body), status, retryAfter(response));
+                    errorMessage(providerName, status, body), status, retryAfter(response), retryable(response));
         }
         return response;
     }
@@ -114,15 +118,56 @@ public final class Http {
         return prefix + ": " + trimmed;
     }
 
-    /** Reads a {@code retry-after} header given in seconds; HTTP dates are ignored. */
-    private static @Nullable Duration retryAfter(HttpResponse<?> response) {
-        return response.headers().firstValue("retry-after").flatMap(value -> {
-            try {
-                double seconds = Double.parseDouble(value.strip());
-                return seconds >= 0 ? Optional.of(Duration.ofMillis((long) (seconds * 1000))) : Optional.<Duration>empty();
-            } catch (NumberFormatException e) {
-                return Optional.<Duration>empty();
+    /**
+     * Mirrors the Anthropic and OpenAI SDKs: an {@code x-should-retry} header decides; otherwise 408, 409, 429
+     * and 5xx are retried.
+     */
+    static boolean retryable(HttpResponse<?> response) {
+        String shouldRetry = response.headers().firstValue("x-should-retry").orElse("");
+        if (shouldRetry.equals("true")) {
+            return true;
+        }
+        if (shouldRetry.equals("false")) {
+            return false;
+        }
+        int status = response.statusCode();
+        return status == 408 || status == 409 || status == 429 || status >= 500;
+    }
+
+    /**
+     * Reads the wait a provider asks for: {@code retry-after-ms}, else {@code retry-after} in seconds or as an
+     * HTTP date.
+     */
+    static @Nullable Duration retryAfter(HttpResponse<?> response) {
+        var headers = response.headers();
+        Optional<Duration> millis = headers.firstValue("retry-after-ms").flatMap(value -> parseNumber(value, 1));
+        if (millis.isPresent()) {
+            return millis.get();
+        }
+        return headers.firstValue("retry-after")
+                .flatMap(value -> parseNumber(value, 1000).or(() -> parseDate(value)))
+                .orElse(null);
+    }
+
+    private static Optional<Duration> parseNumber(String value, int millisPerUnit) {
+        try {
+            double number = Double.parseDouble(value.strip());
+            if (number < 0 || Double.isNaN(number) || Double.isInfinite(number)) {
+                return Optional.empty();
             }
-        }).orElse(null);
+            return Optional.of(Duration.ofMillis((long) (number * millisPerUnit)));
+        } catch (NumberFormatException e) {
+            return Optional.empty();
+        }
+    }
+
+    private static Optional<Duration> parseDate(String value) {
+        try {
+            var date = ZonedDateTime.parse(value.strip(), DateTimeFormatter.RFC_1123_DATE_TIME);
+            Duration wait = Duration.between(Instant.now(), date.toInstant());
+            return Optional.of(wait.isNegative() ? Duration.ZERO : wait);
+        } catch (DateTimeParseException e) {
+            return Optional.empty();
+        }
     }
 }

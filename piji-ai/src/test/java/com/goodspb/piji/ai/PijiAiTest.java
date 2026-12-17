@@ -72,4 +72,71 @@ class PijiAiTest {
         assertThat(reply.stopReason()).isEqualTo(StopReason.ERROR);
         assertThat(reply.errorMessage()).isEqualTo("IllegalStateException: bug in provider");
     }
+
+    /** Records the key each request arrives with. */
+    private static final class KeyRecorder implements ApiProvider {
+        final List<String> keys = new ArrayList<>();
+
+        @Override
+        public Api api() {
+            return Api.FAUX;
+        }
+
+        @Override
+        public AssistantEventStream stream(Model model, Context context, StreamOptions options) {
+            keys.add(String.valueOf(options.apiKey()));
+            return new FauxProvider().stream(FauxProvider.ECHO, context, options);
+        }
+    }
+
+    @Test
+    void apiKeyComesFromOptionsThenEnvironmentThenResolver() {
+        var recorder = new KeyRecorder();
+        var resolverCalls = new ArrayList<String>();
+        var ai = PijiAi.builder()
+                .provider(recorder)
+                .environment(name -> name.equals("FAUX_API_KEY") ? "from-env" : null)
+                .apiKeys(provider -> {
+                    resolverCalls.add(provider);
+                    return "from-resolver";
+                })
+                .build();
+        var noEnv = PijiAi.builder()
+                .provider(recorder)
+                .environment(name -> null)
+                .apiKeys(provider -> "from-resolver")
+                .build();
+
+        ai.complete(FauxProvider.ECHO, ask("a"), StreamOptions.defaults().withApiKey("explicit"));
+        ai.complete(FauxProvider.ECHO, ask("b"));
+        noEnv.complete(FauxProvider.ECHO, ask("c"));
+
+        assertThat(recorder.keys).containsExactly("explicit", "from-env", "from-resolver");
+        assertThat(resolverCalls).isEmpty();
+    }
+
+    @Test
+    void missingKeyStaysMissing() {
+        var recorder = new KeyRecorder();
+
+        PijiAi.builder().provider(recorder).environment(name -> null).build().complete(FauxProvider.ECHO, ask("a"));
+
+        assertThat(recorder.keys).containsExactly("null");
+    }
+
+    @Test
+    void throwingResolverEndsTheStreamWithAnError() {
+        var ai = PijiAi.builder()
+                .provider(new KeyRecorder())
+                .environment(name -> null)
+                .apiKeys(provider -> {
+                    throw new IllegalStateException("vault down");
+                })
+                .build();
+
+        var reply = ai.complete(FauxProvider.ECHO, ask("a"));
+
+        assertThat(reply.stopReason()).isEqualTo(StopReason.ERROR);
+        assertThat(reply.errorMessage()).isEqualTo("API key resolver failed for faux: vault down");
+    }
 }

@@ -77,6 +77,7 @@ public final class AnthropicProvider implements ApiProvider {
                 client == null ? Http.sharedClient() : client,
                 () -> request(model, context, options, apiKey(model, options)),
                 "Anthropic",
+                options.retry(),
                 out -> new AnthropicEvents(out, model));
     }
 
