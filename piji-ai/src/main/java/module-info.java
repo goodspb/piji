@@ -10,4 +10,5 @@ module com.goodspb.piji.ai {
 
     exports com.goodspb.piji.ai;
     exports com.goodspb.piji.ai.provider;
+    exports com.goodspb.piji.ai.schema;
 }
