@@ -7,4 +7,5 @@ module com.goodspb.piji.ai {
     requires static transitive org.jspecify;
 
     exports com.goodspb.piji.ai;
+    exports com.goodspb.piji.ai.provider;
 }
