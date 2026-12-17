@@ -3,6 +3,8 @@ plugins {
     java
 }
 
+group = "com.goodspb"
+
 val libs = the<VersionCatalogsExtension>().named("libs")
 val javaVersion = libs.findVersion("java").get().requiredVersion.toInt()
 

@@ -1,4 +1,4 @@
-package io.github.goodspb.piji.ai;
+package com.goodspb.piji.ai;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;

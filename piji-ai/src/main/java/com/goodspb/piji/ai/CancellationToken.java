@@ -1,4 +1,4 @@
-package io.github.goodspb.piji.ai;
+package com.goodspb.piji.ai;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;

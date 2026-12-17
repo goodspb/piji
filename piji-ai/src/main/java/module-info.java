@@ -1,9 +1,10 @@
 /**
  * Unified streaming LLM API: message types, provider abstraction, model registry.
  */
-module io.github.goodspb.piji.ai {
+module com.goodspb.piji.ai {
     requires transitive tools.jackson.databind;
-    requires static org.jspecify;
+    // Nullness annotations appear in the public API: visible to dependents at compile time, absent at run time.
+    requires static transitive org.jspecify;
 
-    exports io.github.goodspb.piji.ai;
+    exports com.goodspb.piji.ai;
 }
