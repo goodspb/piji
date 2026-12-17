@@ -3,6 +3,7 @@ package com.goodspb.piji.ai.schema;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import tools.jackson.databind.JsonNode;
@@ -77,17 +78,25 @@ public final class SchemaValidator {
     }
 
     private static void checkObject(JsonNode schema, ObjectNode object, String path, List<ValidationError> errors) {
+        // Errors follow the order of the schema's properties; required names without a schema come last.
+        Set<String> missing = new LinkedHashSet<>();
         for (JsonNode name : schema.path("required")) {
             String key = name.asString("");
             if (!object.has(key)) {
-                errors.add(new ValidationError(path + "/" + escape(key), "required property is missing"));
+                missing.add(key);
             }
         }
         for (var property : schema.path("properties").properties()) {
-            JsonNode member = object.get(property.getKey());
+            String key = property.getKey();
+            JsonNode member = object.get(key);
             if (member != null) {
-                check(property.getValue(), member, path + "/" + escape(property.getKey()), errors);
+                check(property.getValue(), member, path + "/" + escape(key), errors);
+            } else if (missing.remove(key)) {
+                errors.add(new ValidationError(path + "/" + escape(key), "required property is missing"));
             }
+        }
+        for (String key : missing) {
+            errors.add(new ValidationError(path + "/" + escape(key), "required property is missing"));
         }
     }
 

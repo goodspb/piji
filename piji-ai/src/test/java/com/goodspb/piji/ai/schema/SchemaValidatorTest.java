@@ -56,6 +56,19 @@ class SchemaValidatorTest {
     }
 
     @Test
+    void reportsErrorsInSchemaOrder() {
+        var schema = Schema.object()
+                .prop("a", Schema.number())
+                .prop("b", Schema.number())
+                .required("a", "b")
+                .build();
+        assertThat(errors(schema, """
+                {"a":"one"}""")).containsExactly(
+                        "/a: expected number, got string",
+                        "/b: required property is missing");
+    }
+
+    @Test
     void reportsEnumMismatch() {
         assertThat(errors(EDIT, """
                 {"path":"a","mode":"medium"}"""))
