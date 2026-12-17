@@ -1,0 +1,6 @@
+data: {"id":"c6","choices":[{"index":0,"delta":{"reasoning":"Thinking via reasoning.","reasoning_content":"Thinking via reasoning."},"finish_reason":null}]}
+
+data: {"id":"c6","choices":[{"index":0,"delta":{"content":"Done."},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"cached_tokens":4}}
+
+data: [DONE]
+

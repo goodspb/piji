@@ -1,0 +1,6 @@
+: OPENROUTER PROCESSING
+
+data: {"id":"c5","object":"chat.completion.chunk","created":1,"model":"x/y","choices":[{"index":0,"delta":{"content":"Hi"},"finish_reason":null}]}
+
+data: {"id":"c5","object":"chat.completion.chunk","created":1,"model":"x/y","error":{"code":502,"message":"Upstream provider error"},"choices":[{"index":0,"delta":{"content":""},"finish_reason":"error"}]}
+

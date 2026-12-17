@@ -4,19 +4,16 @@ import com.goodspb.piji.ai.Api;
 import com.goodspb.piji.ai.ApiProvider;
 import com.goodspb.piji.ai.AssistantEventStream;
 import com.goodspb.piji.ai.AssistantStream;
-import com.goodspb.piji.ai.CancellationToken;
 import com.goodspb.piji.ai.Context;
 import com.goodspb.piji.ai.Model;
-import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.StreamOptions;
 import com.goodspb.piji.ai.internal.AnthropicEvents;
 import com.goodspb.piji.ai.internal.AnthropicRequest;
+import com.goodspb.piji.ai.internal.ApiKeys;
 import com.goodspb.piji.ai.internal.Http;
 import com.goodspb.piji.ai.internal.Json;
 import com.goodspb.piji.ai.internal.ProviderException;
-import com.goodspb.piji.ai.internal.SseReader;
-import java.io.IOException;
-import java.io.InputStream;
+import com.goodspb.piji.ai.internal.SseRunner;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -31,13 +28,11 @@ import org.jspecify.annotations.Nullable;
  * The Anthropic Messages API ({@code POST /v1/messages} with streaming), for Anthropic and compatible
  * endpoints.
  *
- * <p>The API key comes from {@link StreamOptions#apiKey()}, else the {@code ANTHROPIC_API_KEY} environment
- * variable. Each request runs on its own virtual thread.
+ * <p>The API key comes from {@link StreamOptions#apiKey()}, else the environment variable named after the
+ * model's provider: {@code ANTHROPIC_API_KEY} for {@code anthropic}. Each request runs on its own virtual
+ * thread.
  */
 public final class AnthropicProvider implements ApiProvider {
-
-    /** The environment variable read when a request carries no API key. */
-    public static final String API_KEY_ENV = "ANTHROPIC_API_KEY";
 
     private static final AtomicInteger THREADS = new AtomicInteger();
 
@@ -77,57 +72,18 @@ public final class AnthropicProvider implements ApiProvider {
     }
 
     private void run(AssistantStream stream, Model model, Context context, StreamOptions options) {
-        try {
-            String apiKey = apiKey(options);
-            HttpRequest request = request(model, context, options, apiKey);
-            CancellationToken cancel = stream.cancellation();
-            var response = Http.send(client == null ? Http.sharedClient() : client, request, cancel, "Anthropic");
-            Thread reader = Thread.currentThread();
-            try (InputStream body = response.body();
-                    var sse = new SseReader(body)) {
-                // Closing the body and interrupting the reader both unblock a pending read.
-                var registration = cancel.onCancel(() -> {
-                    closeQuietly(body);
-                    reader.interrupt();
-                });
-                try {
-                    var events = new AnthropicEvents(stream, model);
-                    SseReader.SseEvent event;
-                    while ((event = sse.next()) != null) {
-                        events.accept(event);
-                    }
-                    if (cancel.isCancelled()) {
-                        stream.error(StopReason.ABORTED, "Request was aborted");
-                        return;
-                    }
-                    events.finish();
-                } finally {
-                    registration.close();
-                }
-            }
-        } catch (ProviderException e) {
-            if (stream.isCancelled()) {
-                stream.fail(e);
-            } else {
-                stream.error(StopReason.ERROR, Objects.requireNonNullElse(e.getMessage(), "Anthropic request failed"));
-            }
-        } catch (InterruptedException e) {
-            stream.error(StopReason.ABORTED, "Request was aborted");
-        } catch (Exception e) {
-            stream.fail(e);
-        } finally {
-            // A cancel that interrupted this thread after the last read must not leak into the pool.
-            Thread.interrupted();
-        }
+        SseRunner.run(
+                stream,
+                client == null ? Http.sharedClient() : client,
+                () -> request(model, context, options, apiKey(model, options)),
+                "Anthropic",
+                out -> new AnthropicEvents(out, model));
     }
 
-    private String apiKey(StreamOptions options) {
-        String key = options.apiKey();
-        if (key == null || key.isBlank()) {
-            key = env.apply(API_KEY_ENV);
-        }
-        if (key == null || key.isBlank()) {
-            throw new ProviderException("No API key for Anthropic: set " + API_KEY_ENV + " or pass one in StreamOptions");
+    private String apiKey(Model model, StreamOptions options) {
+        String key = ApiKeys.find(options.apiKey(), model.provider(), env);
+        if (key == null) {
+            throw new ProviderException(ApiKeys.missing("Anthropic", model.provider()));
         }
         return key;
     }
@@ -156,13 +112,5 @@ public final class AnthropicProvider implements ApiProvider {
             base = base.substring(0, base.length() - 3);
         }
         return URI.create(base + "/v1/messages");
-    }
-
-    private static void closeQuietly(InputStream body) {
-        try {
-            body.close();
-        } catch (IOException e) {
-            // The request is being cancelled; a failed close changes nothing.
-        }
     }
 }

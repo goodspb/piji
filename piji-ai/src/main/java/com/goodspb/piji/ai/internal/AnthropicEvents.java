@@ -16,7 +16,7 @@ import tools.jackson.databind.JsonNode;
  * Turns the server-sent events of an Anthropic Messages stream into {@link AssistantStream} calls,
  * following pi's {@code anthropic-messages.ts}. One instance handles one response.
  */
-public final class AnthropicEvents {
+public final class AnthropicEvents implements SseRunner.Handler {
 
     /** The SSE event names that carry message events; others, such as {@code ping}, are skipped. */
     private static final Set<String> MESSAGE_EVENTS = Set.of(
@@ -53,15 +53,17 @@ public final class AnthropicEvents {
      * Handles one server-sent event.
      *
      * @param sse the event
+     * @return always {@code true}: the stream ends when the server closes it
      * @throws ProviderException if the event reports an error or cannot be read
      */
-    public void accept(SseEvent sse) {
+    @Override
+    public boolean accept(SseEvent sse) {
         String name = sse.event();
         if ("error".equals(name)) {
             throw new ProviderException(streamError(sse.data()));
         }
         if (name == null || !MESSAGE_EVENTS.contains(name)) {
-            return;
+            return true;
         }
         JsonNode event;
         try {
@@ -81,6 +83,7 @@ public final class AnthropicEvents {
                 // A type this client does not know yet.
             }
         }
+        return true;
     }
 
     /**
@@ -89,6 +92,7 @@ public final class AnthropicEvents {
      *
      * @throws ProviderException if the response ended early or without a stop reason
      */
+    @Override
     public void finish() {
         if (sawStart && !sawStop) {
             throw new ProviderException("Anthropic stream ended before message_stop");

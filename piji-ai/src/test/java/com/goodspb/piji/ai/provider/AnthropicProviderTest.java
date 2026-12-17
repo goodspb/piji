@@ -43,7 +43,7 @@ class AnthropicProviderTest {
 
     @BeforeEach
     void setUp() throws IOException {
-        server = new FakeServer();
+        server = new FakeServer("anthropic-messages");
         model = new Model(
                 "claude-test", "Claude Test", "anthropic", Api.ANTHROPIC_MESSAGES, server.baseUrl(), true,
                 Set.of(InputType.TEXT, InputType.IMAGE), 200_000, 32_000, PRICES, Map.of("x-model-header", "m"));
