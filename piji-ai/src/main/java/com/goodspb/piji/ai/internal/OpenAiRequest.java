@@ -85,7 +85,7 @@ public final class OpenAiRequest {
             body.set("tools", convertTools(tools));
         }
         if (model.reasoning()) {
-            addThinking(body, compat, options.thinking());
+            addThinking(body, compat, options.thinking(), model.compat().reasoningEffortOff());
         }
         return body;
     }
@@ -116,12 +116,15 @@ public final class OpenAiRequest {
 
     // ---- thinking ------------------------------------------------------------------------------------
 
-    private static void addThinking(ObjectNode body, OpenAiCompat compat, ThinkingLevel level) {
+    private static void addThinking(
+            ObjectNode body, OpenAiCompat compat, ThinkingLevel level, @Nullable String effortOff) {
         boolean on = level != ThinkingLevel.OFF;
         switch (compat.thinkingFormat()) {
             case OPENAI -> {
-                if (on && compat.supportsReasoningEffort()) {
-                    body.put("reasoning_effort", effort(level));
+                // Without an explicit "off" effort the server picks its default, which may be reasoning.
+                @Nullable String effort = on ? effort(level) : effortOff;
+                if (effort != null && compat.supportsReasoningEffort()) {
+                    body.put("reasoning_effort", effort);
                 }
             }
             case DEEPSEEK -> {

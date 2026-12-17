@@ -51,7 +51,7 @@ class ModelRegistryTest {
             assertThat(sonnet.acceptsImages()).isTrue();
             assertThat(sonnet.contextWindow()).isPositive();
             assertThat(sonnet.cost().input()).isPositive();
-            assertThat(sonnet.compat()).isEqualTo(new ModelCompat(true, false));
+            assertThat(sonnet.compat()).isEqualTo(new ModelCompat(true, false, null));
 
             for (Model model : registry.all()) {
                 assertThat(model.maxTokens()).as(model.id()).isPositive().isLessThanOrEqualTo(model.contextWindow());
@@ -61,6 +61,9 @@ class ModelRegistryTest {
 
         @Test
         void slashesInIdsBelongToTheId() {
+            assertThat(registry.find("openai/gpt-6-luna").orElseThrow().compat().reasoningEffortOff())
+                    .isEqualTo("none");
+            assertThat(registry.find("openai/gpt-6.2-sol").orElseThrow().compat().reasoningEffortOff()).isNull();
             assertThat(registry.find("openrouter/openai/gpt-6.2-sol")).hasValueSatisfying(model -> {
                 assertThat(model.provider()).isEqualTo("openrouter");
                 assertThat(model.id()).isEqualTo("openai/gpt-6.2-sol");

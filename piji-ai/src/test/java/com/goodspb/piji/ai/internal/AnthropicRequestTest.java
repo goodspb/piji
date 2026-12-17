@@ -333,7 +333,7 @@ class AnthropicRequestTest {
 
         @Test
         void adaptiveModelsGetAnEffortLevel() {
-            var adaptive = MODEL.withCompat(new ModelCompat(true, false));
+            var adaptive = MODEL.withCompat(new ModelCompat(true, false, null));
 
             var body = AnthropicRequest.build(adaptive, new Context(List.of(UserMessage.of("Hi"))),
                     OPTIONS.withThinking(ThinkingLevel.MEDIUM).withMaxTokens(8000));

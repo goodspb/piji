@@ -297,7 +297,8 @@ public final class ModelsJson {
             }
             return new ModelCompat(
                     bool(node, "adaptiveThinking", fallback.adaptiveThinking(), at),
-                    bool(node, "supportsTemperature", fallback.supportsTemperature(), at));
+                    bool(node, "supportsTemperature", fallback.supportsTemperature(), at),
+                    node.has("reasoningEffortOff") ? string(node, "reasoningEffortOff", at) : fallback.reasoningEffortOff());
         }
 
         private Map<String, String> headers(JsonNode node, String at) {

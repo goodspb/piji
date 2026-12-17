@@ -11,6 +11,7 @@ import com.goodspb.piji.ai.ImageContent;
 import com.goodspb.piji.ai.InputType;
 import com.goodspb.piji.ai.Message;
 import com.goodspb.piji.ai.Model;
+import com.goodspb.piji.ai.ModelCompat;
 import com.goodspb.piji.ai.ModelCost;
 import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.StreamOptions;
@@ -153,6 +154,13 @@ class OpenAiRequestTest {
                     .isEqualTo("medium");
             assertThat(build(OPENAI_REASONING, ThinkingLevel.OFF).has("reasoning_effort")).isFalse();
             assertThat(build(OPENAI, ThinkingLevel.HIGH).has("reasoning_effort")).isFalse();
+        }
+
+        @Test
+        void openAiSendsTheOffEffortWhenTheModelHasOne() {
+            var luna = OPENAI_REASONING.withCompat(ModelCompat.DEFAULT.withReasoningEffortOff("none"));
+            assertThat(build(luna, ThinkingLevel.OFF).path("reasoning_effort").asString()).isEqualTo("none");
+            assertThat(build(luna, ThinkingLevel.LOW).path("reasoning_effort").asString()).isEqualTo("low");
         }
 
         @Test

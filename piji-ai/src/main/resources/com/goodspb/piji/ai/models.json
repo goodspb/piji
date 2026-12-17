@@ -186,6 +186,9 @@
             "output": 5,
             "cacheRead": 0.05,
             "cacheWrite": 1.25
+          },
+          "compat": {
+            "reasoningEffortOff": "none"
           }
         },
         {
@@ -203,6 +206,9 @@
             "output": 0.5,
             "cacheRead": 0.01,
             "cacheWrite": 0.125
+          },
+          "compat": {
+            "reasoningEffortOff": "none"
           }
         }
       ]
