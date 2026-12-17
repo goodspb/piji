@@ -1,5 +1,6 @@
 package com.goodspb.piji.ai;
 
+import com.goodspb.piji.ai.provider.AnthropicProvider;
 import com.goodspb.piji.ai.provider.FauxProvider;
 import java.util.EnumMap;
 import java.util.Map;
@@ -125,7 +126,7 @@ public final class PijiAi {
          * @return this builder
          */
         public Builder builtIns() {
-            return provider(new FauxProvider());
+            return provider(new FauxProvider()).provider(new AnthropicProvider());
         }
 
         /**
