@@ -1,5 +1,6 @@
 package com.goodspb.piji.coding;
 
+import com.goodspb.piji.coding.tools.BashTool;
 import com.goodspb.piji.coding.tools.EditTool;
 import com.goodspb.piji.coding.tools.ReadTool;
 import com.goodspb.piji.coding.tools.WriteTool;
@@ -13,9 +14,9 @@ public final class CodingTools {
     /**
      * Returns the tools enabled by default.
      *
-     * @return the default tools, in prompt order
+     * @return read, bash, edit and write, in Pi's order
      */
     public static List<CodingTool> defaults() {
-        return List.of(new ReadTool(), new WriteTool(), new EditTool());
+        return List.of(new ReadTool(), new BashTool(), new EditTool(), new WriteTool());
     }
 }

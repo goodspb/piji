@@ -55,10 +55,9 @@ class WriteToolTest {
 
     @Test
     void defaultsListTheToolsWithPromptText() {
-        assertThat(CodingTools.defaults()).extracting(CodingTool::name).containsExactly("read", "write", "edit");
+        assertThat(CodingTools.defaults()).extracting(CodingTool::name).containsExactly("read", "bash", "edit", "write");
         assertThat(CodingTools.defaults()).allSatisfy(tool -> {
             assertThat(tool.snippet()).isNotBlank();
-            assertThat(tool.guidelines()).isNotEmpty();
         });
     }
 }

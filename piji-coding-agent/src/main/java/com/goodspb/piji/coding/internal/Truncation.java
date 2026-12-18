@@ -1,5 +1,7 @@
 package com.goodspb.piji.coding.internal;
 
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -16,6 +18,7 @@ import org.jspecify.annotations.Nullable;
  * @param totalBytes UTF-8 bytes in the input
  * @param outputLines lines kept
  * @param outputBytes UTF-8 bytes kept
+ * @param lastLinePartial whether tail truncation kept only the end of a line too long to keep whole
  * @param firstLineExceedsLimit whether nothing was kept because the first line alone is over the byte limit
  */
 public record Truncation(
@@ -26,6 +29,7 @@ public record Truncation(
         long totalBytes,
         int outputLines,
         long outputBytes,
+        boolean lastLinePartial,
         boolean firstLineExceedsLimit) {
 
     /** The default line limit. */
@@ -45,10 +49,10 @@ public record Truncation(
         List<String> lines = splitLines(content);
         int totalLines = lines.size();
         if (totalLines <= MAX_LINES && totalBytes <= MAX_BYTES) {
-            return new Truncation(content, false, null, totalLines, totalBytes, totalLines, totalBytes, false);
+            return untruncated(content, totalLines, totalBytes);
         }
         if (utf8Length(lines.getFirst()) > MAX_BYTES) {
-            return new Truncation("", true, "bytes", totalLines, totalBytes, 0, 0, true);
+            return new Truncation("", true, "bytes", totalLines, totalBytes, 0, 0, false, true);
         }
         var kept = new ArrayList<String>();
         long bytes = 0;
@@ -66,7 +70,67 @@ public record Truncation(
             by = "lines";
         }
         String output = String.join("\n", kept);
-        return new Truncation(output, true, by, totalLines, totalBytes, kept.size(), utf8Length(output), false);
+        return new Truncation(output, true, by, totalLines, totalBytes, kept.size(), utf8Length(output), false, false);
+    }
+
+    /**
+     * Keeps the end of the text: whole lines, as many as fit. When not even the last line fits, or only
+     * blank lines would be kept, the end of the last non-blank line that does not fit is kept instead.
+     *
+     * @param content the text
+     * @return the result
+     */
+    public static Truncation tail(String content) {
+        long totalBytes = utf8Length(content);
+        List<String> lines = splitLines(content);
+        int totalLines = lines.size();
+        if (totalLines <= MAX_LINES && totalBytes <= MAX_BYTES) {
+            return untruncated(content, totalLines, totalBytes);
+        }
+        var kept = new ArrayDeque<String>();
+        long bytes = 0;
+        String by = "lines";
+        boolean partial = false;
+        for (int i = lines.size() - 1; i >= 0 && kept.size() < MAX_LINES; i--) {
+            String line = lines.get(i);
+            long lineBytes = utf8Length(line) + (kept.isEmpty() ? 0 : 1);
+            if (bytes + lineBytes > MAX_BYTES) {
+                by = "bytes";
+                long remaining = MAX_BYTES - bytes - (kept.isEmpty() ? 0 : 1);
+                if (kept.isEmpty() || (!line.isBlank() && kept.stream().allMatch(String::isBlank) && remaining > 0)) {
+                    String end = endBytes(line, remaining);
+                    kept.addFirst(end);
+                    bytes += lineBytes - utf8Length(line) + utf8Length(end);
+                    partial = true;
+                }
+                break;
+            }
+            kept.addFirst(line);
+            bytes += lineBytes;
+        }
+        if (kept.size() >= MAX_LINES && bytes <= MAX_BYTES) {
+            by = "lines";
+        }
+        String output = String.join("\n", kept);
+        return new Truncation(output, true, by, totalLines, totalBytes, kept.size(), utf8Length(output), partial,
+                false);
+    }
+
+    private static Truncation untruncated(String content, int lines, long bytes) {
+        return new Truncation(content, false, null, lines, bytes, lines, bytes, false, false);
+    }
+
+    /** The last {@code maxBytes} UTF-8 bytes of a string, starting at a character boundary. */
+    private static String endBytes(String text, long maxBytes) {
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length <= maxBytes) {
+            return text;
+        }
+        int start = (int) (bytes.length - Math.max(0, maxBytes));
+        while (start < bytes.length && (bytes[start] & 0xc0) == 0x80) {
+            start++;
+        }
+        return new String(bytes, start, bytes.length - start, StandardCharsets.UTF_8);
     }
 
     /**
@@ -78,7 +142,22 @@ public record Truncation(
      */
     public Truncation withTotals(int lines, long bytes) {
         return new Truncation(content, truncated, truncatedBy, lines, bytes, outputLines, outputBytes,
-                firstLineExceedsLimit);
+                lastLinePartial, firstLineExceedsLimit);
+    }
+
+    /**
+     * Returns a copy that says whether, and by what, the whole input was truncated, for callers that kept only
+     * part of the input.
+     *
+     * @param truncated whether the whole input was truncated
+     * @param truncatedBy what it was truncated by, or {@code null}
+     * @param lines the input's line count
+     * @param bytes the input's byte count
+     * @return the copy
+     */
+    public Truncation withOutcome(boolean truncated, @Nullable String truncatedBy, int lines, long bytes) {
+        return new Truncation(content, truncated, truncatedBy, lines, bytes, outputLines, outputBytes,
+                lastLinePartial, firstLineExceedsLimit);
     }
 
     /**
