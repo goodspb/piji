@@ -1,0 +1,169 @@
+package com.goodspb.piji.cli;
+
+import com.goodspb.piji.ai.ThinkingLevel;
+import java.util.List;
+import java.util.Locale;
+import org.jspecify.annotations.Nullable;
+import picocli.CommandLine;
+import picocli.CommandLine.Model.CommandSpec;
+import picocli.CommandLine.Model.OptionSpec;
+import picocli.CommandLine.Model.PositionalParamSpec;
+import picocli.CommandLine.ParseResult;
+
+/**
+ * The parsed command line.
+ *
+ * @param provider the provider of the model, or {@code null}
+ * @param model a model id or {@code provider/id}, or {@code null} for the default
+ * @param thinking the thinking level, or {@code null} for the default
+ * @param print whether to run once and print the final answer
+ * @param mode how print mode writes its output
+ * @param tools names of the tools to enable, or {@code null} for the defaults
+ * @param systemPrompt replaces the default system prompt, or {@code null}
+ * @param appendSystemPrompt text appended to the system prompt, or {@code null}
+ * @param apiKey the API key for the model's provider, or {@code null}
+ * @param help whether to print the usage and exit
+ * @param version whether to print the version and exit
+ * @param messages the messages to send, in order
+ */
+record CliArgs(
+        @Nullable String provider,
+        @Nullable String model,
+        @Nullable ThinkingLevel thinking,
+        boolean print,
+        Mode mode,
+        @Nullable List<String> tools,
+        @Nullable String systemPrompt,
+        @Nullable String appendSystemPrompt,
+        @Nullable String apiKey,
+        boolean help,
+        boolean version,
+        List<String> messages) {
+
+    /** How print mode writes its output. */
+    enum Mode {
+        /** Only the final assistant text. */
+        TEXT,
+        /** Every event as one JSON line. */
+        JSON
+    }
+
+    CliArgs {
+        tools = tools == null ? null : List.copyOf(tools);
+        messages = List.copyOf(messages);
+    }
+
+    /** Thrown when the command line is invalid. */
+    static final class UsageException extends Exception {
+        private static final long serialVersionUID = 1L;
+
+        UsageException(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * Builds the command description, without reflection.
+     *
+     * @return the command spec
+     */
+    static CommandSpec spec() {
+        var spec = CommandSpec.create().name("piji");
+        spec.usageMessage()
+                .description("A coding agent in your terminal.")
+                .customSynopsis("piji [options] [message ...]");
+        spec.addOption(option("--provider", "<name>", "Provider of the model"));
+        spec.addOption(option("--model", "<id>", "Model id or provider/id"));
+        spec.addOption(option("--thinking", "<level>", "Thinking level: off, minimal, low, medium, high, xhigh"));
+        spec.addOption(flag("Run once: print the final answer and exit", "-p", "--print"));
+        spec.addOption(option("--mode", "<mode>", "Output mode: text (default) or json (one event per line)"));
+        spec.addOption(option("--tools", "<list>", "Comma-separated tools to enable, such as read,bash"));
+        spec.addOption(option("--system-prompt", "<text>", "Replace the default system prompt"));
+        spec.addOption(option("--append-system-prompt", "<text>", "Append text to the system prompt"));
+        spec.addOption(option("--api-key", "<key>", "API key for the model's provider"));
+        spec.addOption(flag("Print the version and exit", "-v", "--version"));
+        spec.addOption(flag("Print this help and exit", "-h", "--help"));
+        spec.addPositional(PositionalParamSpec.builder()
+                .paramLabel("message")
+                .arity("0..*")
+                .type(List.class)
+                .auxiliaryTypes(String.class)
+                .description("Messages to send; each is a separate prompt")
+                .build());
+        return spec;
+    }
+
+    /**
+     * Parses the command line.
+     *
+     * @param args the arguments
+     * @return the parsed arguments
+     * @throws UsageException if an option is unknown or a value is invalid
+     */
+    static CliArgs parse(String... args) throws UsageException {
+        ParseResult result;
+        try {
+            result = new CommandLine(spec()).parseArgs(args);
+        } catch (CommandLine.ParameterException e) {
+            throw new UsageException(e.getMessage());
+        }
+        String tools = result.matchedOptionValue("--tools", null);
+        List<String> messages = result.matchedPositionalValue(0, List.of());
+        return new CliArgs(
+                result.matchedOptionValue("--provider", null),
+                result.matchedOptionValue("--model", null),
+                thinking(result.matchedOptionValue("--thinking", null)),
+                result.hasMatchedOption("--print"),
+                mode(result.matchedOptionValue("--mode", null)),
+                tools == null ? null : splitList(tools),
+                result.matchedOptionValue("--system-prompt", null),
+                result.matchedOptionValue("--append-system-prompt", null),
+                result.matchedOptionValue("--api-key", null),
+                result.hasMatchedOption("--help"),
+                result.hasMatchedOption("--version"),
+                messages);
+    }
+
+    /**
+     * Returns the usage text.
+     *
+     * @return the help shown by {@code --help}
+     */
+    static String usage() {
+        return new CommandLine(spec()).getUsageMessage(CommandLine.Help.Ansi.OFF);
+    }
+
+    private static OptionSpec option(String name, String label, String description) {
+        return OptionSpec.builder(name).paramLabel(label).type(String.class).description(description).build();
+    }
+
+    private static OptionSpec flag(String description, String... names) {
+        return OptionSpec.builder(names).arity("0").type(boolean.class).description(description).build();
+    }
+
+    private static @Nullable ThinkingLevel thinking(@Nullable String value) throws UsageException {
+        if (value == null) {
+            return null;
+        }
+        try {
+            return ThinkingLevel.valueOf(value.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new UsageException("Invalid thinking level: " + value
+                    + " (expected off, minimal, low, medium, high or xhigh)");
+        }
+    }
+
+    private static Mode mode(@Nullable String value) throws UsageException {
+        if (value == null || value.equals("text")) {
+            return Mode.TEXT;
+        }
+        if (value.equals("json")) {
+            return Mode.JSON;
+        }
+        throw new UsageException("Invalid mode: " + value + " (expected text or json)");
+    }
+
+    private static List<String> splitList(String value) {
+        return List.of(value.split(",")).stream().map(String::strip).filter(s -> !s.isEmpty()).toList();
+    }
+}

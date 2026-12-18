@@ -14,4 +14,5 @@ rootProject.name = "piji"
 include("piji-ai")
 include("piji-agent")
 include("piji-coding-agent")
+include("piji-cli")
 include("examples:minimal-agent")
