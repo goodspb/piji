@@ -1,5 +1,6 @@
 package com.goodspb.piji.coding;
 
+import com.goodspb.piji.coding.tools.EditTool;
 import com.goodspb.piji.coding.tools.ReadTool;
 import com.goodspb.piji.coding.tools.WriteTool;
 import java.util.List;
@@ -15,6 +16,6 @@ public final class CodingTools {
      * @return the default tools, in prompt order
      */
     public static List<CodingTool> defaults() {
-        return List.of(new ReadTool(), new WriteTool());
+        return List.of(new ReadTool(), new WriteTool(), new EditTool());
     }
 }
