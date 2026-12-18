@@ -1,0 +1,10 @@
+/**
+ * Coding agent SDK on top of piji-agent: built-in file and shell tools, the system prompt and sessions.
+ */
+module com.goodspb.piji.coding {
+    requires transitive com.goodspb.piji.agent;
+    requires static transitive org.jspecify;
+
+    exports com.goodspb.piji.coding;
+    exports com.goodspb.piji.coding.tools;
+}
