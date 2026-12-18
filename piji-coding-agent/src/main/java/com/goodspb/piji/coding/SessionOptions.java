@@ -1,0 +1,156 @@
+package com.goodspb.piji.coding;
+
+import com.goodspb.piji.agent.AgentOptions;
+import com.goodspb.piji.agent.AgentTool;
+import com.goodspb.piji.ai.ApiKeyResolver;
+import com.goodspb.piji.ai.Model;
+import com.goodspb.piji.ai.PijiAi;
+import com.goodspb.piji.ai.StreamOptions;
+import com.goodspb.piji.ai.ThinkingLevel;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Objects;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * How an {@link AgentSession} runs.
+ *
+ * @param agent the agent's options; its {@code systemPrompt} is not used, the session builds the prompt
+ * @param customPrompt replaces the default preamble and drops the tool list and rules; {@code null} for the
+ *     default
+ * @param appendSystemPrompt text appended as the {@code addendum} section; empty for none
+ */
+public record SessionOptions(AgentOptions agent, @Nullable String customPrompt, String appendSystemPrompt) {
+
+    /**
+     * Checks the arguments.
+     *
+     * @param agent the agent's options
+     * @param customPrompt a replacement preamble, or {@code null}
+     * @param appendSystemPrompt addendum text
+     */
+    public SessionOptions {
+        Objects.requireNonNull(agent, "agent");
+        Objects.requireNonNull(appendSystemPrompt, "appendSystemPrompt");
+    }
+
+    /**
+     * Starts options for a model, with the default tools and the current directory.
+     *
+     * @param model the model
+     * @return a builder
+     */
+    public static Builder builder(Model model) {
+        return new Builder(model);
+    }
+
+    /** Builds {@link SessionOptions}. */
+    public static final class Builder {
+
+        private final AgentOptions.Builder agent;
+        private @Nullable String customPrompt;
+        private String appendSystemPrompt = "";
+
+        private Builder(Model model) {
+            this.agent = AgentOptions.builder(model).tools(CodingTools.defaults());
+        }
+
+        /**
+         * Sets the working directory. Default: the current directory.
+         *
+         * @param cwd the directory
+         * @return this builder
+         */
+        public Builder cwd(Path cwd) {
+            agent.cwd(cwd);
+            return this;
+        }
+
+        /**
+         * Sets the tools. Default: {@link CodingTools#defaults()}.
+         *
+         * @param tools the tools
+         * @return this builder
+         */
+        public Builder tools(List<? extends AgentTool> tools) {
+            agent.tools(tools);
+            return this;
+        }
+
+        /**
+         * Sets the thinking level. Default: {@link ThinkingLevel#OFF}.
+         *
+         * @param thinking the level
+         * @return this builder
+         */
+        public Builder thinking(ThinkingLevel thinking) {
+            agent.thinking(thinking);
+            return this;
+        }
+
+        /**
+         * Sets the client that sends requests. Default: {@link PijiAi#defaults()}.
+         *
+         * @param ai the client
+         * @return this builder
+         */
+        public Builder ai(PijiAi ai) {
+            agent.ai(ai);
+            return this;
+        }
+
+        /**
+         * Sets base request options such as max tokens or retries.
+         *
+         * @param streamOptions the options
+         * @return this builder
+         */
+        public Builder streamOptions(StreamOptions streamOptions) {
+            agent.streamOptions(streamOptions);
+            return this;
+        }
+
+        /**
+         * Sets how API keys are looked up before every request. Default: from environment variables.
+         *
+         * @param apiKeys the resolver
+         * @return this builder
+         */
+        public Builder apiKeys(ApiKeyResolver apiKeys) {
+            agent.apiKeys(apiKeys);
+            return this;
+        }
+
+        /**
+         * Replaces the default preamble; the tool list and rules are left out.
+         *
+         * @param customPrompt the preamble, or {@code null} for the default
+         * @return this builder
+         */
+        public Builder customPrompt(@Nullable String customPrompt) {
+            this.customPrompt = customPrompt;
+            return this;
+        }
+
+        /**
+         * Sets text appended to the prompt as the {@code addendum} section.
+         *
+         * @param appendSystemPrompt the text; empty for none
+         * @return this builder
+         */
+        public Builder appendSystemPrompt(String appendSystemPrompt) {
+            this.appendSystemPrompt = Objects.requireNonNull(appendSystemPrompt, "appendSystemPrompt");
+            return this;
+        }
+
+        /**
+         * Builds the options.
+         *
+         * @return the options
+         * @throws IllegalArgumentException if two tools share a name
+         */
+        public SessionOptions build() {
+            return new SessionOptions(agent.build(), customPrompt, appendSystemPrompt);
+        }
+    }
+}
