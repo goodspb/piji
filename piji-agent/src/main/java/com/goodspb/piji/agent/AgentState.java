@@ -8,7 +8,7 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 /**
- * An immutable snapshot of an {@code Agent}.
+ * An immutable snapshot of an {@link Agent}.
  *
  * @param model the model for the next request
  * @param thinking the thinking level for the next request

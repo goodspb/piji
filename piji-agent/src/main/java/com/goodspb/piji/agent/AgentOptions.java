@@ -14,7 +14,7 @@ import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 
 /**
- * How an {@code Agent} runs. Build with {@link #builder(Model)}; every option but the model has a default.
+ * How an {@link Agent} runs. Build with {@link #builder(Model)}; every option but the model has a default.
  *
  * <p>Hooks must not throw: they should return a safe default instead. A hook that throws anyway ends the
  * turn with an error message.
