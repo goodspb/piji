@@ -12,4 +12,5 @@ dependencyResolutionManagement {
 rootProject.name = "piji"
 
 include("piji-ai")
+include("piji-agent")
 include("examples:minimal-agent")
