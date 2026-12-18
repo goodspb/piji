@@ -39,7 +39,10 @@ public final class Http {
 
     /** Holds the shared client; loaded on first use. */
     private static final class SharedClient {
-        static final HttpClient INSTANCE = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build();
+        static final HttpClient INSTANCE = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(30))
+                .proxy(EnvProxySelector.system())
+                .build();
     }
 
     /**
