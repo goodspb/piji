@@ -1,0 +1,71 @@
+# Release configuration for JReleaser, run by .github/workflows/release.yml when a v* tag is pushed.
+# The version comes from the tag (JRELEASER_PROJECT_VERSION); the archives are built by the workflow beforehand.
+# Local check: JRELEASER_PROJECT_VERSION=0.1.0 jreleaser full-release --dry-run
+project:
+  name: piji
+  description: A coding agent for the terminal, in Java
+  longDescription: |
+    piji is a library-first agent toolkit and coding agent CLI in Java, modeled on Pi.
+  links:
+    homepage: https://github.com/goodspb/piji
+  authors:
+    - goodspb
+  license: MIT
+  inceptionYear: "2026"
+  stereotype: CLI
+  languages:
+    java:
+      groupId: com.goodspb
+      version: "21"
+      mainModule: com.goodspb.piji.cli
+      mainClass: com.goodspb.piji.cli.Main
+
+release:
+  github:
+    owner: goodspb
+    name: piji
+    # The pushed tag triggers the release, so JReleaser must not create it.
+    skipTag: true
+    changelog:
+      formatted: ALWAYS
+      preset: conventional-commits
+      skipMergeCommits: true
+
+distributions:
+  # The native binary, one zip per platform; the Homebrew formula installs these.
+  piji:
+    type: BINARY
+    executable:
+      name: piji
+    artifacts:
+      - path: build/release/piji-{{projectVersion}}-osx-aarch_64.zip
+        platform: osx-aarch_64
+        extraProperties:
+          graalVMNativeImage: true
+      - path: build/release/piji-{{projectVersion}}-linux-x86_64.zip
+        platform: linux-x86_64
+        extraProperties:
+          graalVMNativeImage: true
+      - path: build/release/piji-{{projectVersion}}-linux-aarch_64.zip
+        platform: linux-aarch_64
+        extraProperties:
+          graalVMNativeImage: true
+    brew:
+      active: ALWAYS
+      multiPlatform: true
+      # The tap has its own README listing every tool; only Formula/piji.rb is ours.
+      skipTemplates:
+        - README.md.tpl
+      extraProperties:
+        skipLicenseFile: true
+      repository:
+        owner: goodspb
+        name: homebrew-tap
+
+  # The JVM distribution (Gradle distZip), for platforms without a native binary. Uploaded only.
+  piji-jvm:
+    type: JAVA_BINARY
+    executable:
+      name: piji
+    artifacts:
+      - path: build/release/piji-{{projectVersion}}-jvm.zip

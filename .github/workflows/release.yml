@@ -1,0 +1,96 @@
+# Publishes a release when a v* tag is pushed (e.g. v0.1.0): builds the native binary on each platform and the
+# JVM distribution, then JReleaser creates the GitHub release and updates Formula/piji.rb in goodspb/homebrew-tap.
+# Needs the HOMEBREW_TAP_TOKEN secret: a token that can push to goodspb/homebrew-tap.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  native:
+    name: native (${{ matrix.platform }})
+    strategy:
+      matrix:
+        include:
+          - os: macos-latest
+            platform: osx-aarch_64
+          - os: ubuntu-latest
+            platform: linux-x86_64
+          - os: ubuntu-24.04-arm
+            platform: linux-aarch_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: "21"
+          distribution: graalvm
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build
+        run: ./gradlew "-Pversion=${GITHUB_REF_NAME#v}" :piji-cli:nativeCompile
+      - name: Smoke test
+        run: |
+          scripts/native-smoke.sh piji-cli/build/native/nativeCompile/piji
+          test "$(piji-cli/build/native/nativeCompile/piji --version </dev/null)" = "piji ${GITHUB_REF_NAME#v}"
+      - name: Package
+        run: scripts/package-native.sh "${GITHUB_REF_NAME#v}" ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-${{ matrix.platform }}
+          path: build/release/*.zip
+          if-no-files-found: error
+
+  jvm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: "21"
+          distribution: graalvm
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build
+        run: |
+          ./gradlew "-Pversion=${GITHUB_REF_NAME#v}" :piji-cli:distZip
+          mkdir -p build/release
+          cp "piji-cli/build/distributions/piji-${GITHUB_REF_NAME#v}-jvm.zip" build/release/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jvm
+          path: build/release/*.zip
+          if-no-files-found: error
+
+  release:
+    needs: [native, jvm]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # JReleaser reads the history for the changelog.
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          path: build/release
+          merge-multiple: true
+      - name: Version from the tag
+        run: echo "JRELEASER_PROJECT_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - uses: jreleaser/release-action@2.5.0
+        with:
+          version: 1.27.0
+          arguments: full-release
+        env:
+          JRELEASER_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          JRELEASER_HOMEBREW_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: jreleaser-logs
+          path: |
+            out/jreleaser/trace.log
+            out/jreleaser/output.properties
