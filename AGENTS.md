@@ -1,11 +1,12 @@
 # piji: Development Rules
 
-piji is a library-first agent toolkit in Java, modeled on Pi (https://pi.dev). The design lives in `SPEC.md`.
-The reference implementation is Pi's source (https://github.com/earendil-works/pi); keep a local clone
-next to this repository and, when in doubt about a behavior, check how Pi does it there.
+piji is a library-first agent toolkit in Java, modeled on Pi (https://pi.dev). The design lives in `SPEC.md`,
+a local design document kept out of this repository. The reference implementation is Pi's source
+(https://github.com/earendil-works/pi); keep a local clone next to this repository and, when in doubt about a
+behavior, check how Pi does it there.
 
-1. **Few dependencies.** Only the dependencies listed in SPEC section 2 are allowed. Adding one needs a
-   written reason in the PR description.
+1. **Few dependencies.** Only the dependencies in `gradle/libs.versions.toml` (SPEC section 2) are allowed.
+   Adding one needs a written reason in the PR description.
 2. **No Spring, no Lombok, no DI framework.** Lower modules never depend on higher ones:
    `piji-ai <- piji-agent <- piji-coding-agent <- piji-cli` (and `piji-evals`, a sibling of `piji-cli`).
 3. **Data types are records and sealed interfaces.** Branch with pattern-matching `switch`, not visitors.

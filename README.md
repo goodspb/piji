@@ -1,0 +1,89 @@
+# piji
+
+A coding agent for the terminal, and the Java libraries it is built from.
+
+piji follows the design of [Pi](https://github.com/earendil-works/pi): a small, readable agent loop, four core
+tools (`read`, `write`, `edit`, `bash`), sessions saved as a tree you can branch and resume, and a streaming LLM
+API with several providers. It is written in Java 21 with few dependencies and ships as a single native binary
+built with GraalVM.
+
+> **Status:** early. The interactive mode, sessions and the native build work; context compaction, skills, more
+> providers and extensions are still to come. Expect breaking changes.
+
+## Install
+
+With Homebrew (macOS arm64, Linux x64 and arm64):
+
+```sh
+brew install goodspb/tap/piji
+```
+
+Or download a binary from [Releases](https://github.com/goodspb/piji/releases). Each release also has
+`piji-<version>-jvm.zip`, which runs anywhere with Java 21 or newer: unzip it and run `bin/piji`.
+
+## Set up a model
+
+piji reads API keys from environment variables named after the provider:
+
+```sh
+export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY, DEEPSEEK_API_KEY, OPENROUTER_API_KEY, ...
+```
+
+You can also store keys in `~/.piji/auth.json`:
+
+```json
+{ "anthropic": { "type": "api_key", "key": "sk-..." } }
+```
+
+or pass one with `--api-key`. `piji --list-models` shows the models you can use; pick one with
+`--model provider/id`.
+
+## Use
+
+```sh
+piji                        # interactive mode in the current directory
+piji -p "fix the failing test"            # run once and print the answer
+piji -p --mode json "list the files"      # one JSON event per line
+piji -c                     # continue the most recent session here
+piji -r                     # pick a session to resume
+```
+
+In interactive mode, type `/help` for the commands (`/model`, `/tree`, `/fork`, `/resume`, `/new`, `/session`,
+`/copy`, `/thinking`) and keys. piji adds `AGENTS.md` (or `CLAUDE.md`) to the system prompt, from `~/.piji` and
+from each directory between the filesystem root and the working directory. Sessions are saved under
+`~/.piji/sessions/`.
+
+## Libraries
+
+piji is library-first. The CLI sits on top of three modules you can use on their own:
+
+| Module | What it does |
+|---|---|
+| `piji-ai` | Streaming LLM API: messages, providers (Anthropic, OpenAI-compatible), model registry, tool schemas |
+| `piji-agent` | The agent loop: tool calls, steering and follow-up messages, abort, events |
+| `piji-coding-agent` | Coding tools, system prompt, context files, settings and sessions |
+
+[`examples/minimal-agent`](examples/minimal-agent) shows a hand-written agent loop on `piji-ai`. The libraries
+are not published to Maven Central yet.
+
+## Build from source
+
+You need JDK 21. The native build also needs GraalVM for JDK 21.
+
+```sh
+./gradlew check                       # build and run the tests
+./gradlew :piji-cli:installDist       # JVM build in piji-cli/build/install/piji/bin/piji
+./gradlew :piji-cli:nativeCompile     # native binary in piji-cli/build/native/nativeCompile/piji
+```
+
+Tests never call a real model; they use a scripted fake provider.
+
+## Acknowledgements
+
+piji is modeled on [Pi](https://github.com/earendil-works/pi) by Earendil Inc. Its behavior, and some of its
+model-facing prompts, tool descriptions and messages, come from Pi. Pi's MIT license notice is included in
+[LICENSE](LICENSE).
+
+## License
+
+[MIT](LICENSE)
