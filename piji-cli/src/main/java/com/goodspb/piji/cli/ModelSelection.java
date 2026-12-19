@@ -2,12 +2,14 @@ package com.goodspb.piji.cli;
 
 import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.ModelRegistry;
+import com.goodspb.piji.coding.Settings;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 
@@ -62,19 +64,20 @@ final class ModelSelection {
     }
 
     /**
-     * Picks the model: the one named on the command line, else the default model of the first provider
-     * with an API key.
+     * Picks the model, as Pi's {@code findInitialModel} does: the one named on the command line; else the
+     * settings' default model if its provider has credentials; else the default model of the first provider with
+     * credentials.
      *
      * @param registry the known models
      * @param provider the provider from {@code --provider}, or {@code null}
      * @param model the model from {@code --model}, as {@code id} or {@code provider/id}, or {@code null}
-     * @param apiKey the key from {@code --api-key}, or {@code null}
-     * @param env reads environment variables
+     * @param settings the user's settings
+     * @param hasAuth tells whether a provider has an API key
      * @return the model
      * @throws SelectionException if the model is unknown or none is available
      */
     static Model select(ModelRegistry registry, @Nullable String provider, @Nullable String model,
-            @Nullable String apiKey, UnaryOperator<@Nullable String> env) throws SelectionException {
+            Settings settings, Predicate<String> hasAuth) throws SelectionException {
         if (model != null) {
             return named(registry, provider, model);
         }
@@ -86,8 +89,16 @@ final class ModelSelection {
             }
             return id == null ? models.getFirst() : registry.find(provider, id).orElse(models.getFirst());
         }
+        String defaultProvider = settings.defaultProvider();
+        String defaultModel = settings.defaultModel();
+        if (defaultProvider != null && defaultModel != null && hasAuth.test(defaultProvider)) {
+            var found = registry.find(defaultProvider, defaultModel);
+            if (found.isPresent()) {
+                return found.get();
+            }
+        }
         for (var entry : DEFAULT_MODELS.entrySet()) {
-            if (apiKey != null || hasKey(entry.getKey(), env)) {
+            if (hasAuth.test(entry.getKey())) {
                 var found = registry.find(entry.getKey(), entry.getValue());
                 if (found.isPresent()) {
                     return found.get();
@@ -95,7 +106,7 @@ final class ModelSelection {
             }
         }
         throw new SelectionException("No model available. Set an API key such as ANTHROPIC_API_KEY or"
-                + " OPENAI_API_KEY, or choose one with --model provider/id.");
+                + " OPENAI_API_KEY, add one to ~/.piji/auth.json, or choose a model with --model provider/id.");
     }
 
     private static Model named(ModelRegistry registry, @Nullable String provider, String model)
@@ -119,8 +130,11 @@ final class ModelSelection {
                 + " provider/" + model);
     }
 
-    /** Uses the same variable name as piji-ai: {@code anthropic} reads {@code ANTHROPIC_API_KEY}. */
-    private static boolean hasKey(String provider, UnaryOperator<@Nullable String> env) {
+    /**
+     * Tells whether the environment holds a provider's key, under the variable name piji-ai reads:
+     * {@code anthropic} reads {@code ANTHROPIC_API_KEY}.
+     */
+    static boolean hasEnvKey(String provider, UnaryOperator<@Nullable String> env) {
         String value = env.apply(provider.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "_") + "_API_KEY");
         return value != null && !value.isBlank();
     }

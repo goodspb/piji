@@ -3,6 +3,7 @@ package com.goodspb.piji.ai.internal;
 import com.goodspb.piji.ai.CancellationToken;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.ProxySelector;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -39,10 +40,17 @@ public final class Http {
 
     /** Holds the shared client; loaded on first use. */
     private static final class SharedClient {
-        static final HttpClient INSTANCE = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(30))
-                .proxy(EnvProxySelector.system())
-                .build();
+        static final HttpClient INSTANCE = newClient(EnvProxySelector.system());
+    }
+
+    /**
+     * Creates a client configured like the shared one, with the given proxy selector.
+     *
+     * @param proxy the proxy selector
+     * @return the new client
+     */
+    public static HttpClient newClient(ProxySelector proxy) {
+        return HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).proxy(proxy).build();
     }
 
     /**

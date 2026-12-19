@@ -1,9 +1,13 @@
 package com.goodspb.piji.ai;
 
 import com.goodspb.piji.ai.internal.ApiKeys;
+import com.goodspb.piji.ai.internal.EnvProxySelector;
+import com.goodspb.piji.ai.internal.Http;
 import com.goodspb.piji.ai.provider.AnthropicProvider;
 import com.goodspb.piji.ai.provider.FauxProvider;
 import com.goodspb.piji.ai.provider.OpenAiCompletionsProvider;
+import java.net.ProxySelector;
+import java.net.http.HttpClient;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.Objects;
@@ -49,6 +53,20 @@ public final class PijiAi {
      */
     public static PijiAi defaults() {
         return DEFAULTS;
+    }
+
+    /**
+     * Creates an HTTP client configured like the one providers share by default: a 30 second connect timeout
+     * and the proxy named by {@code HTTPS_PROXY}, {@code HTTP_PROXY} and {@code NO_PROXY} (lowercase names
+     * first), read through {@code env}. Without proxy variables the JVM's default selector is used.
+     *
+     * @param env looks up a variable; returns {@code null} for unset ones
+     * @return the new client
+     */
+    public static HttpClient httpClient(UnaryOperator<@Nullable String> env) {
+        @Nullable ProxySelector jvmDefault = ProxySelector.getDefault();
+        ProxySelector fallback = jvmDefault == null ? HttpClient.Builder.NO_PROXY : jvmDefault;
+        return Http.newClient(EnvProxySelector.fromEnv(env, fallback));
     }
 
     /**
@@ -160,6 +178,21 @@ public final class PijiAi {
             return provider(new FauxProvider())
                     .provider(new AnthropicProvider())
                     .provider(new OpenAiCompletionsProvider());
+        }
+
+        /**
+         * Adds the built-in providers sending requests through the given client, replacing any registered for the
+         * same APIs. They read environment variables through the lookup set by {@link #environment}, so set that
+         * first.
+         *
+         * @param client the HTTP client, such as one from {@link PijiAi#httpClient}
+         * @return this builder
+         */
+        public Builder builtIns(HttpClient client) {
+            Objects.requireNonNull(client, "client");
+            return provider(new FauxProvider())
+                    .provider(new AnthropicProvider(client, env))
+                    .provider(new OpenAiCompletionsProvider(client, env));
         }
 
         /**

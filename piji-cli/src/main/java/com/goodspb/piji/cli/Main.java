@@ -34,7 +34,7 @@ public final class Main {
                 bothTerminals,
                 out,
                 err,
-                PijiAi.defaults(),
+                env -> PijiAi.builder().environment(env).builtIns(PijiAi.httpClient(env)).build(),
                 ModelRegistry.builtIn()));
 
         var finished = new AtomicBoolean();

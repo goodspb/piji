@@ -7,8 +7,11 @@ import com.goodspb.piji.ai.ModelRegistry;
 import com.goodspb.piji.ai.PijiAi;
 import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.coding.AgentSession;
+import com.goodspb.piji.coding.AuthStorage;
 import com.goodspb.piji.coding.CodingTools;
 import com.goodspb.piji.coding.SessionOptions;
+import com.goodspb.piji.coding.Settings;
+import com.goodspb.piji.coding.tools.BashTool;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintStream;
@@ -16,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 
@@ -36,14 +40,16 @@ final class Cli {
      * What the command reads and writes.
      *
      * @param cwd the working directory
-     * @param home the user's home directory; {@code .piji/models.json} is read from here
+     * @param home the user's home directory; {@code .piji/settings.json}, {@code .piji/auth.json} and
+     *     {@code .piji/models.json} are read from here
      * @param env reads environment variables
      * @param stdin standard input
      * @param stdinIsTerminal whether standard input is a terminal
      * @param stdoutIsTerminal whether standard output is a terminal
      * @param out standard output
      * @param err standard error
-     * @param ai the client that sends requests
+     * @param ai creates the client that sends requests from the environment lookup it should use, which adds
+     *     the {@code httpProxy} setting
      * @param builtInModels the models known without a {@code models.json}
      */
     record Environment(
@@ -55,7 +61,7 @@ final class Cli {
             boolean stdoutIsTerminal,
             PrintStream out,
             PrintStream err,
-            PijiAi ai,
+            Function<UnaryOperator<@Nullable String>, PijiAi> ai,
             ModelRegistry builtInModels) {}
 
     private final Environment environment;
@@ -79,7 +85,7 @@ final class Cli {
             err.println("Error: " + e.getMessage());
             err.println("Run 'piji --help' for usage.");
             return EXIT_ERROR;
-        } catch (ModelSelection.SelectionException | IOException e) {
+        } catch (ModelSelection.SelectionException | AuthStorage.AuthException | IOException e) {
             err.println("Error: " + e.getMessage());
             return EXIT_ERROR;
         }
@@ -94,7 +100,8 @@ final class Cli {
         }
     }
 
-    private int execute(CliArgs args) throws CliArgs.UsageException, ModelSelection.SelectionException, IOException {
+    private int execute(CliArgs args)
+            throws CliArgs.UsageException, ModelSelection.SelectionException, AuthStorage.AuthException, IOException {
         if (args.help()) {
             environment.out().print(CliArgs.usage());
             return EXIT_OK;
@@ -128,35 +135,55 @@ final class Cli {
     }
 
     private SessionOptions sessionOptions(CliArgs args)
-            throws CliArgs.UsageException, ModelSelection.SelectionException {
-        var registry = ModelSelection.registry(environment.builtInModels(),
-                environment.home().resolve(".piji").resolve("models.json"));
-        Model model = ModelSelection.select(registry, args.provider(), args.model(), args.apiKey(), environment.env());
-        ThinkingLevel thinking = args.thinking() != null ? args.thinking() : defaultThinking(model);
+            throws CliArgs.UsageException, ModelSelection.SelectionException, AuthStorage.AuthException {
+        Path agentDir = environment.home().resolve(".piji");
+        Settings settings = Settings.load(environment.cwd(), agentDir,
+                warning -> environment.err().println("Warning: " + warning));
+        AuthStorage auth = AuthStorage.load(agentDir.resolve("auth.json"));
+        var registry = ModelSelection.registry(environment.builtInModels(), agentDir.resolve("models.json"));
         String apiKey = args.apiKey();
-        var builder = SessionOptions.builder(model)
+        Model model = ModelSelection.select(registry, args.provider(), args.model(), settings,
+                provider -> apiKey != null || auth.apiKey(provider) != null
+                        || ModelSelection.hasEnvKey(provider, environment.env()));
+        ThinkingLevel thinking = args.thinking() != null ? args.thinking()
+                : settings.defaultThinkingLevel() != null ? settings.defaultThinkingLevel()
+                : defaultThinking(model);
+        Path shell = settings.shellPath() == null ? BashTool.DEFAULT_SHELL : Path.of(settings.shellPath());
+        List<AgentTool> tools = args.tools() != null
+                ? tools(args.tools(), shell, "Unknown tool")
+                : tools(settings.toolNames(), shell, "Unknown tool in the defaultTools setting");
+        // Pi's order: --api-key, then auth.json; piji-ai falls back to the environment variable.
+        return SessionOptions.builder(model)
                 .cwd(environment.cwd())
-                .ai(environment.ai())
+                .ai(environment.ai().apply(withProxy(environment.env(), settings.httpProxy())))
                 .thinking(thinking)
-                .tools(tools(args.tools()))
+                .tools(tools)
+                .apiKeys(provider -> apiKey != null && provider.equals(model.provider()) ? apiKey
+                        : auth.apiKey(provider))
                 .customPrompt(args.systemPrompt())
-                .appendSystemPrompt(args.appendSystemPrompt() == null ? "" : args.appendSystemPrompt());
-        if (apiKey != null) {
-            builder.apiKeys(provider -> provider.equals(model.provider()) ? apiKey : null);
-        }
-        return builder.build();
+                .appendSystemPrompt(args.appendSystemPrompt() == null ? "" : args.appendSystemPrompt())
+                .build();
     }
 
-    private static List<AgentTool> tools(@Nullable List<String> names) throws CliArgs.UsageException {
-        List<AgentTool> available = List.copyOf(CodingTools.defaults());
-        if (names == null) {
-            return available;
+    /** Pi's {@code applyHttpProxySettings}: the setting fills {@code HTTP_PROXY} and {@code HTTPS_PROXY} when unset. */
+    static UnaryOperator<@Nullable String> withProxy(UnaryOperator<@Nullable String> env, @Nullable String proxy) {
+        if (proxy == null) {
+            return env;
         }
+        return name -> {
+            String value = env.apply(name);
+            return value == null && (name.equals("HTTP_PROXY") || name.equals("HTTPS_PROXY")) ? proxy : value;
+        };
+    }
+
+    private static List<AgentTool> tools(List<String> names, Path shell, String unknown)
+            throws CliArgs.UsageException {
+        List<AgentTool> available = List.copyOf(CodingTools.defaults(shell));
         var selected = new ArrayList<AgentTool>();
         for (String name : names) {
             var tool = available.stream().filter(t -> t.name().equals(name)).findFirst();
             if (tool.isEmpty()) {
-                throw new CliArgs.UsageException("Unknown tool: " + name + " (available: "
+                throw new CliArgs.UsageException(unknown + ": " + name + " (available: "
                         + String.join(", ", available.stream().map(AgentTool::name).toList()) + ")");
             }
             if (!selected.contains(tool.get())) {

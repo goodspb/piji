@@ -2,11 +2,16 @@ package com.goodspb.piji.cli;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.goodspb.piji.ai.Api;
+import com.goodspb.piji.ai.ApiProvider;
+import com.goodspb.piji.ai.AssistantEventStream;
 import com.goodspb.piji.ai.AssistantMessage;
 import com.goodspb.piji.ai.Context;
+import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.ModelRegistry;
 import com.goodspb.piji.ai.PijiAi;
 import com.goodspb.piji.ai.StopReason;
+import com.goodspb.piji.ai.StreamOptions;
 import com.goodspb.piji.ai.SystemMessage;
 import com.goodspb.piji.ai.Tool;
 import com.goodspb.piji.ai.Transcripts;
@@ -14,6 +19,7 @@ import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.ai.provider.FauxProvider;
+import com.goodspb.piji.coding.Settings;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -22,7 +28,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -43,6 +51,8 @@ class CliTest {
 
     private final FauxProvider faux = new FauxProvider();
     private final List<Context> requests = new CopyOnWriteArrayList<>();
+    private final List<@Nullable String> apiKeys = new CopyOnWriteArrayList<>();
+    private final List<ThinkingLevel> thinkingLevels = new CopyOnWriteArrayList<>();
     private final ByteArrayOutputStream out = new ByteArrayOutputStream();
     private final ByteArrayOutputStream err = new ByteArrayOutputStream();
     private Map<String, String> env = Map.of();
@@ -59,9 +69,31 @@ class CliTest {
                 terminal,
                 new PrintStream(out, true, StandardCharsets.UTF_8),
                 new PrintStream(err, true, StandardCharsets.UTF_8),
-                PijiAi.builder().provider(faux).build(),
+                lookup -> PijiAi.builder().provider(capturingKeys()).build(),
                 ModelRegistry.empty().withModels(List.of(FauxProvider.SCRIPTED)));
         return new Cli(environment).run(args);
+    }
+
+    /** Wraps the faux provider to record the API key each request carries. */
+    private ApiProvider capturingKeys() {
+        return new ApiProvider() {
+            @Override
+            public Api api() {
+                return faux.api();
+            }
+
+            @Override
+            public AssistantEventStream stream(Model model, Context context, StreamOptions options) {
+                apiKeys.add(options.apiKey());
+                thinkingLevels.add(options.thinking());
+                return faux.stream(model, context, options);
+            }
+        };
+    }
+
+    private void writeFile(Path file, String content) throws Exception {
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, content);
     }
 
     private void enqueue(AssistantMessage reply) {
@@ -222,14 +254,91 @@ class CliTest {
     @Test
     void defaultModelIsThePreferredModelOfTheFirstProviderWithAKey() throws Exception {
         ModelRegistry registry = ModelRegistry.builtIn();
-        Map<String, @Nullable String> keys = Map.of("OPENAI_API_KEY", "k", "DEEPSEEK_API_KEY", "k");
+        Set<String> withKeys = Set.of("openai", "deepseek");
 
-        assertThat(ModelSelection.select(registry, null, null, null, keys::get).id()).isEqualTo("gpt-6.1-terra");
-        assertThat(ModelSelection.select(registry, "deepseek", null, null, keys::get).id())
+        assertThat(ModelSelection.select(registry, null, null, Settings.EMPTY, withKeys::contains).id())
+                .isEqualTo("gpt-6.1-terra");
+        assertThat(ModelSelection.select(registry, "deepseek", null, Settings.EMPTY, withKeys::contains).id())
                 .isEqualTo("deepseek-v4-pro");
-        assertThat(ModelSelection.select(registry, null, "claude-sonnet-5-5", null, name -> null).provider())
+        assertThat(ModelSelection.select(registry, null, "claude-sonnet-5-5", Settings.EMPTY, p -> false).provider())
                 .isEqualTo("anthropic");
-        assertThat(ModelSelection.select(registry, null, null, "key", name -> null).id())
+        assertThat(ModelSelection.select(registry, null, null, Settings.EMPTY, p -> true).id())
                 .isEqualTo("claude-opus-5-5");
+    }
+
+    @Test
+    void settingsDefaultModelIsUsedOnlyWhenItsProviderHasAKey() throws Exception {
+        ModelRegistry registry = ModelRegistry.builtIn();
+        var settings = new Settings("deepseek", "deepseek-flash", null, null, null, null);
+
+        assertThat(ModelSelection.select(registry, null, null, settings, p -> true).id())
+                .isEqualTo("deepseek-flash");
+        assertThat(ModelSelection.select(registry, null, null, settings, "anthropic"::equals).id())
+                .isEqualTo("claude-opus-5-5");
+        assertThat(ModelSelection.select(registry, null, "gpt-6.1-terra", settings, p -> true).id())
+                .isEqualTo("gpt-6.1-terra");
+    }
+
+    @Test
+    void settingsAndAuthFileChooseModelToolsThinkingAndKey() throws Exception {
+        writeFile(home.resolve(".piji/settings.json"), """
+                {"defaultProvider": "faux", "defaultModel": "faux-1", "defaultThinkingLevel": "high",
+                 "defaultTools": ["read", "bash"]}""");
+        writeFile(cwd.resolve(".piji/settings.json"), """
+                {"defaultTools": ["-bash", "+write"]}""");
+        writeFile(home.resolve(".piji/auth.json"), """
+                {"faux": {"type": "api_key", "key": "stored-key"}}""");
+        enqueue(FauxProvider.text("one"));
+        enqueue(FauxProvider.text("two"));
+        env = Map.of("FAUX_API_KEY", "env-key");
+
+        assertThat(run("--mode", "json", "hi")).isZero();
+        SystemMessage system = Transcripts.currentSystemMessage(requests.getFirst().messages()).orElseThrow();
+        assertThat(system.toolsAdded()).extracting(Tool::name).containsExactly("read", "write");
+        assertThat(apiKeys).containsExactly("stored-key");
+        assertThat(thinkingLevels).containsExactly(ThinkingLevel.HIGH);
+
+        assertThat(run("-p", "--api-key", "cli-key", "--thinking", "low", "hi")).isZero();
+        assertThat(apiKeys).containsExactly("stored-key", "cli-key");
+        assertThat(thinkingLevels).containsExactly(ThinkingLevel.HIGH, ThinkingLevel.LOW);
+        assertThat(err()).isEmpty();
+    }
+
+    @Test
+    void brokenSettingsWarnButBrokenAuthFileFails() throws Exception {
+        writeFile(home.resolve(".piji/settings.json"), "{not json");
+        writeFile(cwd.resolve(".piji/settings.json"), """
+                {"defaultThinkingLevel": "huge"}""");
+        enqueue(FauxProvider.text("ok"));
+
+        assertThat(run("-p", "--model", "faux/faux-1", "hi")).isZero();
+        assertThat(err()).contains("Warning: Ignoring " + home.resolve(".piji/settings.json"))
+                .contains("Warning: Ignoring setting defaultThinkingLevel: unknown level huge");
+
+        writeFile(home.resolve(".piji/auth.json"), """
+                {"faux": {"type": "password"}}""");
+        assertThat(run("-p", "--model", "faux/faux-1", "hi")).isEqualTo(1);
+        assertThat(err()).contains("bad credential for provider \"faux\"");
+    }
+
+    @Test
+    void unknownToolInSettingsIsAnError() throws Exception {
+        writeFile(cwd.resolve(".piji/settings.json"), """
+                {"defaultTools": ["read", "grep"]}""");
+
+        assertThat(run("-p", "--model", "faux/faux-1", "hi")).isEqualTo(1);
+        assertThat(err()).contains("Unknown tool in the defaultTools setting: grep");
+    }
+
+    @Test
+    void httpProxySettingFillsUnsetProxyVariables() {
+        Map<String, String> vars = Map.of("HTTPS_PROXY", "http://env:1", "OTHER", "x");
+        UnaryOperator<@Nullable String> env = Cli.withProxy(vars::get, "http://setting:2");
+
+        assertThat(env.apply("HTTP_PROXY")).isEqualTo("http://setting:2");
+        assertThat(env.apply("HTTPS_PROXY")).isEqualTo("http://env:1");
+        assertThat(env.apply("OTHER")).isEqualTo("x");
+        assertThat(env.apply("NO_PROXY")).isNull();
+        assertThat(Cli.withProxy(vars::get, null).apply("HTTP_PROXY")).isNull();
     }
 }
