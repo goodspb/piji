@@ -12,6 +12,7 @@ import com.goodspb.piji.ai.AssistantMessage;
 import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.ThinkingContent;
 import com.goodspb.piji.ai.Usage;
+import com.goodspb.piji.ai.UserMessage;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -105,6 +106,18 @@ class EventPrinterTest {
         printer.accept(new AgentEvent.ToolExecutionEnd("a", "bash", ToolResult.text("1"), false));
 
         assertThat(lines).containsExactly("● bash  one", "", "● bash  two", "", "● bash  one", "  1");
+    }
+
+    @Test
+    void userMessagesAfterThePromptAreShownAsDeliveredQueuedMessages() {
+        printer.accept(new AgentEvent.AgentStart());
+        printer.accept(new AgentEvent.MessageStart(new LlmMessage(UserMessage.of("the prompt"))));
+        text("working\n");
+        printer.accept(new AgentEvent.MessageStart(new LlmMessage(UserMessage.of("steer\nmore"))));
+        printer.accept(new AgentEvent.AgentStart());
+        printer.accept(new AgentEvent.MessageStart(new LlmMessage(UserMessage.of("next prompt"))));
+
+        assertThat(lines).containsExactly("working", "", "> steer", "  more");
     }
 
     @Test

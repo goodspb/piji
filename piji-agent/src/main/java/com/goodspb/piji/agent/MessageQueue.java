@@ -36,7 +36,14 @@ final class MessageQueue {
         return drained;
     }
 
-    void clear() {
+    /**
+     * Removes every message.
+     *
+     * @return the removed messages, oldest first
+     */
+    List<AgentMessage> clear() {
+        List<AgentMessage> removed = List.copyOf(messages);
         messages.clear();
+        return removed;
     }
 }

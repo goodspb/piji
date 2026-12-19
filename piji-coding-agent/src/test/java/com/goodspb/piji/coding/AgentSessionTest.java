@@ -3,9 +3,14 @@ package com.goodspb.piji.coding;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.goodspb.piji.agent.AgentMessage;
+import com.goodspb.piji.agent.QueuedMessages;
+import com.goodspb.piji.ai.Api;
 import com.goodspb.piji.ai.AssistantMessage;
 import com.goodspb.piji.ai.Context;
+import com.goodspb.piji.ai.InputType;
 import com.goodspb.piji.ai.Message;
+import com.goodspb.piji.ai.Model;
+import com.goodspb.piji.ai.ModelCost;
 import com.goodspb.piji.ai.PijiAi;
 import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.SystemMessage;
@@ -23,6 +28,8 @@ import com.goodspb.piji.coding.session.SessionManager;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -37,6 +44,10 @@ class AgentSessionTest {
 
     @TempDir
     Path dir;
+
+    /** A faux model without reasoning. */
+    private static final Model PLAIN = new Model("plain", "Plain", FauxProvider.PROVIDER, Api.FAUX,
+            "http://localhost:0", false, Set.of(InputType.TEXT), 128_000, 1_000, ModelCost.FREE, Map.of());
 
     private final FauxProvider faux = new FauxProvider();
     private final List<Context> requests = new CopyOnWriteArrayList<>();
@@ -174,6 +185,44 @@ class AgentSessionTest {
         assertThat(sessions.entries()).hasSize(before + 2);
         assertThat(context.thinkingLevel()).isEqualTo(ThinkingLevel.LOW);
         assertThat(context.model()).isEqualTo(new SessionContext.ModelRef("faux", "echo"));
+    }
+
+    @Test
+    void thinkingCyclesThroughTheModelsLevelsAndIsClampedForAModelWithoutReasoning() {
+        var session = session();
+        session.setThinkingLevel(ThinkingLevel.HIGH);
+
+        assertThat(session.cycleThinkingLevel()).contains(ThinkingLevel.OFF);
+        assertThat(session.cycleThinkingLevel()).contains(ThinkingLevel.MINIMAL);
+        assertThat(session.setThinkingLevel(ThinkingLevel.XHIGH)).isEqualTo(ThinkingLevel.HIGH);
+
+        session.setModel(PLAIN);
+        assertThat(session.state().thinking()).isEqualTo(ThinkingLevel.OFF);
+        assertThat(session.thinkingLevels()).containsExactly(ThinkingLevel.OFF);
+        assertThat(session.cycleThinkingLevel()).isEmpty();
+        assertThat(session.sessionManager().buildContext().thinkingLevel()).isEqualTo(ThinkingLevel.OFF);
+    }
+
+    @Test
+    void aLevelTheModelCannotUseIsClampedWhenTheSessionStarts() {
+        var session = AgentSession.create(SessionOptions.builder(PLAIN).thinking(ThinkingLevel.HIGH)
+                .ai(PijiAi.builder().provider(faux).build()).cwd(dir).build());
+
+        assertThat(session.state().thinking()).isEqualTo(ThinkingLevel.OFF);
+        assertThat(session.sessionManager().buildContext().thinkingLevel()).isEqualTo(ThinkingLevel.OFF);
+    }
+
+    @Test
+    void clearingTheQueueReturnsTheQueuedMessages() {
+        var session = session();
+        session.steer("now");
+        session.followUp("later");
+
+        QueuedMessages dropped = session.clearQueue();
+
+        assertThat(dropped.steering()).hasSize(1);
+        assertThat(dropped.followUps()).hasSize(1);
+        assertThat(session.clearQueue().isEmpty()).isTrue();
     }
 
     @Test

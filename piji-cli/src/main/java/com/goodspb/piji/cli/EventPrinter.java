@@ -5,12 +5,16 @@ import com.goodspb.piji.agent.LlmMessage;
 import com.goodspb.piji.ai.AssistantEvent;
 import com.goodspb.piji.ai.AssistantMessage;
 import com.goodspb.piji.ai.StopReason;
+import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.ai.ToolCall;
+import com.goodspb.piji.ai.UserMessage;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.IntSupplier;
+import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.JsonNodeFactory;
@@ -23,7 +27,7 @@ import tools.jackson.databind.node.JsonNodeFactory;
  * <p>Text is printed a whole line at a time, so the same output can go above an active prompt. Nothing printed
  * is redrawn: {@link #toggleTools()} and {@link #toggleThinking()} change how later output looks and reprint
  * the most recent block that was collapsed or hidden. Events come from the agent thread and toggles from the
- * reader thread, so every entry point is synchronized.
+ * reader thread, so state changes under a lock and lines are printed after it is released.
  */
 final class EventPrinter {
 
@@ -33,7 +37,7 @@ final class EventPrinter {
     private enum Block { NONE, THINKING, TEXT, TOOL, NOTICE }
 
     private final Theme theme;
-    private final Consumer<String> lines;
+    private final Consumer<String> sink;
     private final MarkdownLines markdown;
     private final ToolBlock tools;
     private final Map<String, JsonNode> toolArgs = new HashMap<>();
@@ -48,6 +52,10 @@ final class EventPrinter {
     private @Nullable String titledToolCall;
     private ToolBlock.@Nullable Call lastCollapsedTool;
     private @Nullable String lastHiddenThinking;
+    /** User messages seen in the current run; the first is the prompt, which is on screen already. */
+    private int userMessages;
+    /** The lines of the call in progress, printed once the lock is released. */
+    private @Nullable List<String> batch;
 
     /**
      * Creates a printer.
@@ -58,14 +66,56 @@ final class EventPrinter {
      */
     EventPrinter(Theme theme, IntSupplier width, Consumer<String> lines) {
         this.theme = theme;
-        this.lines = lines;
+        this.sink = lines;
         this.markdown = new MarkdownLines(theme, width);
         this.tools = new ToolBlock(theme);
     }
 
-    synchronized void accept(AgentEvent event) {
+    void accept(AgentEvent event) {
+        emit(() -> handle(event));
+    }
+
+    /** Ctrl+O: switches tool output between collapsed and expanded, reprinting the last collapsed call. */
+    void toggleTools() {
+        emit(this::switchTools);
+    }
+
+    /** Ctrl+T: shows or hides thinking, reprinting the last hidden thinking when it is shown again. */
+    void toggleThinking() {
+        emit(this::switchThinking);
+    }
+
+    /**
+     * Runs an update under the lock and prints its lines after releasing it, so a sink that takes the line
+     * reader's lock never waits while this lock is held: the reader calls in here from its key bindings.
+     */
+    private void emit(Runnable update) {
+        List<String> printed;
+        synchronized (this) {
+            batch = new ArrayList<>();
+            try {
+                update.run();
+            } finally {
+                printed = batch;
+                batch = null;
+            }
+        }
+        printed.forEach(sink);
+    }
+
+    private void out(String line) {
+        if (batch != null) {
+            batch.add(line);
+        }
+    }
+
+    private void handle(AgentEvent event) {
         switch (event) {
-            case AgentEvent.AgentStart start -> last = Block.NONE;
+            case AgentEvent.AgentStart start -> {
+                last = Block.NONE;
+                userMessages = 0;
+            }
+            case AgentEvent.MessageStart(LlmMessage(UserMessage message)) -> userMessage(message);
             case AgentEvent.MessageStart start -> {
                 markdown.reset();
                 blankLines = 0;
@@ -74,31 +124,42 @@ final class EventPrinter {
             case AgentEvent.MessageEnd(LlmMessage(AssistantMessage message)) -> assistantEnd(message);
             case AgentEvent.ToolExecutionStart start -> toolStart(start);
             case AgentEvent.ToolExecutionEnd end -> toolEnd(end);
-            case AgentEvent.AgentEnd end -> lines.accept("");
+            case AgentEvent.AgentEnd end -> out("");
             default -> { }
         }
     }
 
-    /** Ctrl+O: switches tool output between collapsed and expanded, reprinting the last collapsed call. */
-    synchronized void toggleTools() {
+    private void switchTools() {
         expandTools = !expandTools;
         titledToolCall = null;
-        lines.accept(theme.muted("Tool output: " + (expandTools ? "expanded" : "collapsed")));
+        out(theme.muted("Tool output: " + (expandTools ? "expanded" : "collapsed")));
         if (expandTools && lastCollapsedTool != null) {
-            tools.render(lastCollapsedTool, true).lines().forEach(lines);
+            tools.render(lastCollapsedTool, true).lines().forEach(this::out);
             lastCollapsedTool = null;
         }
     }
 
-    /** Ctrl+T: shows or hides thinking, reprinting the last hidden thinking when it is shown again. */
-    synchronized void toggleThinking() {
+    private void switchThinking() {
         hideThinking = !hideThinking;
         titledToolCall = null;
-        lines.accept(theme.muted("Thinking: " + (hideThinking ? "hidden" : "shown")));
+        out(theme.muted("Thinking: " + (hideThinking ? "hidden" : "shown")));
         if (!hideThinking && lastHiddenThinking != null) {
-            lastHiddenThinking.strip().lines().map(theme::thinking).forEach(lines);
+            lastHiddenThinking.strip().lines().map(theme::thinking).forEach(this::out);
             lastHiddenThinking = null;
         }
+    }
+
+    /** A queued message delivered during the run, shown as if typed: steering or a follow-up. */
+    private void userMessage(UserMessage message) {
+        if (userMessages++ == 0) {
+            return;
+        }
+        flushText();
+        begin(Block.NOTICE);
+        String text = message.content().stream().filter(TextContent.class::isInstance)
+                .map(c -> ((TextContent) c).text()).collect(Collectors.joining("\n"));
+        text.lines().findFirst().ifPresent(first -> out(theme.bold("> ") + first));
+        text.lines().skip(1).forEach(line -> out("  " + line));
     }
 
     private void assistantUpdate(AssistantEvent update) {
@@ -107,7 +168,7 @@ final class EventPrinter {
                 flushText();
                 begin(Block.THINKING);
                 if (hideThinking) {
-                    lines.accept(theme.thinking(HIDDEN_THINKING));
+                    out(theme.thinking(HIDDEN_THINKING));
                 }
             }
             case AssistantEvent.ThinkingDelta delta -> {
@@ -141,7 +202,7 @@ final class EventPrinter {
         boolean hasToolCalls = message.content().stream().anyMatch(ToolCall.class::isInstance);
         if (notice != null && (message.stopReason() == StopReason.LENGTH || !hasToolCalls)) {
             begin(Block.NOTICE);
-            lines.accept(theme.error(notice));
+            out(theme.error(notice));
         }
     }
 
@@ -149,7 +210,7 @@ final class EventPrinter {
         flushText();
         toolArgs.put(start.toolCallId(), start.args());
         begin(Block.TOOL);
-        lines.accept(tools.title(start.toolName(), start.args()));
+        out(tools.title(start.toolName(), start.args()));
         titledToolCall = start.toolCallId();
     }
 
@@ -166,7 +227,7 @@ final class EventPrinter {
         } else {
             begin(Block.TOOL);
         }
-        block.forEach(lines);
+        block.forEach(this::out);
         titledToolCall = null;
         if (rendered.collapsed()) {
             lastCollapsedTool = call;
@@ -174,7 +235,7 @@ final class EventPrinter {
     }
 
     private void thinkingLine(String line) {
-        lines.accept(theme.thinking(line));
+        out(theme.thinking(line));
     }
 
     private void textLine(String line) {
@@ -185,9 +246,9 @@ final class EventPrinter {
         }
         begin(Block.TEXT);
         for (; blankLines > 0; blankLines--) {
-            lines.accept("");
+            out("");
         }
-        lines.accept(markdown.render(line));
+        out(markdown.render(line));
     }
 
     private void flushText() {
@@ -213,7 +274,7 @@ final class EventPrinter {
     /** Starts a block: a blank line after a block of another kind, and before every tool call and notice. */
     private void begin(Block block) {
         if (last != Block.NONE && (last != block || block == Block.TOOL || block == Block.NOTICE)) {
-            lines.accept("");
+            out("");
         }
         titledToolCall = null;
         last = block;

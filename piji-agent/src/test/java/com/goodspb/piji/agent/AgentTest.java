@@ -167,6 +167,22 @@ class AgentTest {
     }
 
     @Test
+    void clearingTheQueuesReturnsTheDroppedMessages() {
+        var agent = new Agent(options().build());
+        agent.steer("now");
+        agent.followUp("later");
+        agent.followUp("much later");
+
+        QueuedMessages dropped = agent.clearQueues();
+
+        assertThat(dropped.steering()).extracting(m -> userText(((LlmMessage) m).message())).containsExactly("now");
+        assertThat(dropped.followUps()).extracting(m -> userText(((LlmMessage) m).message()))
+                .containsExactly("later", "much later");
+        assertThat(agent.hasQueuedMessages()).isFalse();
+        assertThat(agent.clearQueues().isEmpty()).isTrue();
+    }
+
+    @Test
     void abortCancelsTheRunningToolAndEndsTheRun() throws Exception {
         enqueueGateCall();
         var agent = new Agent(options().build());

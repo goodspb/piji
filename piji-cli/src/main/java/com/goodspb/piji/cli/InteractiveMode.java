@@ -1,64 +1,95 @@
 package com.goodspb.piji.cli;
 
+import com.goodspb.piji.agent.AgentMessage;
+import com.goodspb.piji.agent.LlmMessage;
+import com.goodspb.piji.agent.QueuedMessages;
 import com.goodspb.piji.ai.ImageContent;
 import com.goodspb.piji.ai.Model;
+import com.goodspb.piji.ai.TextContent;
+import com.goodspb.piji.ai.ThinkingLevel;
+import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.coding.AgentSession;
-import java.io.PrintWriter;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import org.jline.keymap.KeyMap;
+import org.jline.reader.Binding;
+import org.jline.reader.Candidate;
 import org.jline.reader.EndOfFileException;
 import org.jline.reader.LineReader;
 import org.jline.reader.LineReaderBuilder;
 import org.jline.reader.Reference;
 import org.jline.reader.UserInterruptException;
 import org.jline.terminal.Terminal;
+import org.jspecify.annotations.Nullable;
 
 /**
- * The interactive loop, the skeleton of Pi's {@code InteractiveMode.run}: send the initial prompts, then read
- * one prompt at a time and run it, showing an error and carrying on when a run fails.
+ * The interactive loop, after Pi's {@code InteractiveMode}: the prompt stays at the bottom while runs go on,
+ * and their output is printed above it ({@link LineReader#printAbove}), so everything stays in the scrollback.
  *
- * <p>Output is appended to the terminal, never redrawn, so it stays in the scrollback. While a run is active
- * the prompt is not shown; Ctrl+C aborts the run. At the prompt, Ctrl+C twice, Ctrl+D or {@code /quit} exits,
- * Ctrl+O expands or collapses tool output and Ctrl+T shows or hides thinking (Pi's default keys).
+ * <p>Keys, Pi's defaults: Enter sends a prompt, or steers a run in progress; Alt+Enter queues a follow-up;
+ * Alt+Up takes the queued messages back into the editor; Esc does the same and aborts the run; Ctrl+C clears the
+ * editor and twice within half a second exits, as do Ctrl+D on an empty editor and {@code /quit}; Shift+Tab
+ * cycles the thinking level; Ctrl+P cycles the model and Ctrl+L starts {@code /model}; Ctrl+O and Ctrl+T toggle
+ * tool output and thinking. After each run two status lines show the totals, as Pi's footer does.
  */
 final class InteractiveMode {
 
+    /**
+     * What interactive mode needs besides the session and terminal.
+     *
+     * @param theme the styles
+     * @param home the user's home directory, shown as {@code ~}
+     * @param models the models whose provider has credentials, for switching
+     * @param defaultThinking the settings' default thinking level, applied when the model changes
+     */
+    record Options(Theme theme, Path home, List<Model> models, @Nullable ThinkingLevel defaultThinking) {}
+
     private static final String PROMPT = "> ";
-    private static final String TOGGLE_TOOLS = "piji-toggle-tools";
-    private static final String TOGGLE_THINKING = "piji-toggle-thinking";
+    private static final String MODEL_COMMAND = "/model";
+    private static final long DOUBLE_PRESS_NANOS = TimeUnit.MILLISECONDS.toNanos(500);
+    /** How long a lone Esc waits for the rest of a key sequence; JLine's default is a full second. */
+    private static final long ESCAPE_TIMEOUT_MILLIS = 100;
 
     private final AgentSession session;
     private final Terminal terminal;
-    private final PrintWriter out;
+    private final Options options;
+    private final ModelSwitcher models;
     private final LineReader reader;
     private final EventPrinter printer;
+    private final StatusLine status;
+    private final Object runLock = new Object();
+    /** The prompts in progress; replaced under {@code runLock}, read from the reader's key bindings too. */
+    private volatile CompletableFuture<Void> run = CompletableFuture.completedFuture(null);
+    private long lastInterrupt;
 
-    InteractiveMode(AgentSession session, Terminal terminal, Theme theme) {
+    InteractiveMode(AgentSession session, Terminal terminal, Options options) {
         this.session = session;
         this.terminal = terminal;
-        this.out = terminal.writer();
-        this.reader = LineReaderBuilder.builder().terminal(terminal).appName("piji").build();
-        this.printer = new EventPrinter(theme, () -> terminal.getSize().getColumns(), this::println);
-        bind(TOGGLE_TOOLS, 'O', printer::toggleTools);
-        bind(TOGGLE_THINKING, 'T', printer::toggleThinking);
-    }
-
-    /** Binds Ctrl+key at the prompt to an action that only prints. */
-    private void bind(String name, char key, Runnable action) {
-        reader.getWidgets().put(name, () -> {
-            action.run();
-            return true;
-        });
-        reader.getKeyMaps().get(LineReader.MAIN).bind(new Reference(name), KeyMap.ctrl(key));
+        this.options = options;
+        this.models = new ModelSwitcher(session, options.models(), options.defaultThinking());
+        this.reader = LineReaderBuilder.builder().terminal(terminal).appName("piji")
+                .completer((lineReader, line, candidates) -> {
+                    if (line.wordIndex() == 1 && line.words().getFirst().equals(MODEL_COMMAND)) {
+                        models.names().forEach(name -> candidates.add(new Candidate(name)));
+                    }
+                })
+                .variable(LineReader.AMBIGUOUS_BINDING, ESCAPE_TIMEOUT_MILLIS)
+                .build();
+        this.printer = new EventPrinter(options.theme(), this::width, reader::printAbove);
+        this.status = new StatusLine(options.theme());
+        bindKeys();
     }
 
     /**
      * Runs until the user exits.
      *
-     * @param prompts the prompts from the command line, sent before the first one is read
+     * @param prompts the prompts from the command line, sent one after another before any typed prompt
      * @param images attached to the first prompt
      * @return the exit code
      */
@@ -66,74 +97,238 @@ final class InteractiveMode {
         printHeader();
         var subscription = session.subscribe(printer::accept);
         try {
-            for (int i = 0; i < prompts.size(); i++) {
-                // Shown as if typed at the prompt, so the transcript on screen reads the same.
-                println(PROMPT + prompts.get(i));
-                runPrompt(prompts.get(i), i == 0 ? images : List.of());
+            synchronized (runLock) {
+                start(prompts, images, true);
             }
-            boolean interruptedOnce = false;
-            while (true) {
-                String line;
-                try {
-                    line = reader.readLine(PROMPT);
-                    interruptedOnce = false;
-                } catch (UserInterruptException e) {
-                    if (interruptedOnce) {
-                        return Cli.EXIT_OK;
-                    }
-                    interruptedOnce = true;
-                    println("(press Ctrl+C again to exit)");
-                    continue;
-                } catch (EndOfFileException e) {
-                    return Cli.EXIT_OK;
-                }
-                String text = line.strip();
-                if (text.isEmpty()) {
-                    continue;
-                }
-                if (text.equals("/quit") || text.equals("/exit")) {
-                    return Cli.EXIT_OK;
-                }
-                runPrompt(text, List.of());
-            }
+            return loop();
         } finally {
             subscription.close();
-            out.flush();
+            terminal.flush();
         }
     }
 
-    private void runPrompt(String text, List<ImageContent> images) {
-        // Ctrl+C aborts the run instead of ending the process while no line is being read.
-        Terminal.SignalHandler previous = terminal.handle(Terminal.Signal.INT, signal -> session.abort());
-        try {
-            session.prompt(text, images).join();
-        } catch (CompletionException e) {
-            Throwable cause = e.getCause() == null ? e : e.getCause();
-            println("Error: " + cause.getMessage());
-        } finally {
-            terminal.handle(Terminal.Signal.INT, previous);
-            out.flush();
+    private int loop() {
+        while (true) {
+            String line;
+            try {
+                line = reader.readLine(PROMPT);
+            } catch (UserInterruptException e) {
+                // Ctrl+C clears the editor; a second one soon after exits, as Pi's handleCtrlC.
+                long now = System.nanoTime();
+                if (lastInterrupt != 0 && now - lastInterrupt < DOUBLE_PRESS_NANOS) {
+                    return exit();
+                }
+                lastInterrupt = now;
+                continue;
+            } catch (EndOfFileException e) {
+                return exit();
+            }
+            String text = line.strip();
+            if (text.isEmpty()) {
+                continue;
+            }
+            if (text.equals("/quit") || text.equals("/exit")) {
+                return exit();
+            }
+            if (text.equals(MODEL_COMMAND) || text.startsWith(MODEL_COMMAND + " ")) {
+                models.select(text.substring(MODEL_COMMAND.length())).forEach(this::notice);
+                continue;
+            }
+            submit(text);
         }
+    }
+
+    /** A typed prompt: starts a run, or steers the one in progress if Enter's binding did not already. */
+    private void submit(String text) {
+        synchronized (runLock) {
+            if (running()) {
+                session.steer(text);
+                notice("Steering: " + text);
+            } else {
+                start(List.of(text), List.of(), false);
+            }
+        }
+    }
+
+    /**
+     * Runs prompts one after another; the run counts as in progress until the last one ends. Each prompt ends
+     * with the status lines, and an error is shown before them.
+     */
+    private void start(List<String> prompts, List<ImageContent> images, boolean show) {
+        CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
+        for (int i = 0; i < prompts.size(); i++) {
+            String prompt = prompts.get(i);
+            List<ImageContent> attached = i == 0 ? images : List.of();
+            chain = chain.thenCompose(ignored -> {
+                if (show) {
+                    // Shown as if typed at the prompt, so the transcript reads the same.
+                    reader.printAbove(PROMPT + prompt);
+                }
+                return session.prompt(prompt, attached).handle((done, error) -> {
+                    if (error != null) {
+                        Throwable cause = error instanceof CompletionException && error.getCause() != null
+                                ? error.getCause() : error;
+                        notice("Error: " + cause.getMessage());
+                    }
+                    printStatus();
+                    return null;
+                });
+            });
+        }
+        run = chain;
+    }
+
+    private boolean running() {
+        return !run.isDone();
+    }
+
+    private int exit() {
+        if (running()) {
+            session.abort();
+            session.waitForIdle();
+        }
+        return Cli.EXIT_OK;
+    }
+
+    private void bindKeys() {
+        KeyMap<Binding> keys = reader.getKeyMaps().get(LineReader.MAIN);
+        // JLine binds Ctrl+C to interrupt only in its emacs and vi keymaps; a dumb terminal's keymap would
+        // insert it as text.
+        keys.bind(new Reference(LineReader.INTERRUPT), KeyMap.ctrl('C'));
+        bind(keys, "piji-submit", this::enter, "\r", "\n");
+        bind(keys, "piji-follow-up", this::followUp, KeyMap.alt('\r'), KeyMap.alt('\n'));
+        bind(keys, "piji-dequeue", () -> restoreQueue(false), "\u001b[1;3A", "\u001b\u001b[A");
+        bind(keys, "piji-escape", () -> restoreQueue(true), KeyMap.esc());
+        bind(keys, "piji-cycle-thinking", this::cycleThinking, "\u001b[Z");
+        bind(keys, "piji-cycle-model", () -> notice(models.cycle()), KeyMap.ctrl('P'));
+        bind(keys, "piji-select-model", this::selectModel, KeyMap.ctrl('L'));
+        bind(keys, "piji-toggle-tools", printer::toggleTools, KeyMap.ctrl('O'));
+        bind(keys, "piji-toggle-thinking", printer::toggleThinking, KeyMap.ctrl('T'));
+    }
+
+    private void bind(KeyMap<Binding> keys, String name, Runnable action, String... sequences) {
+        reader.getWidgets().put(name, () -> {
+            action.run();
+            return true;
+        });
+        for (String sequence : sequences) {
+            keys.bind(new Reference(name), sequence);
+        }
+    }
+
+    /** Enter: while a run is in progress a plain message steers it, as Pi's submit handler; else submit. */
+    private void enter() {
+        String text = reader.getBuffer().toString().strip();
+        synchronized (runLock) {
+            if (running() && !text.isEmpty() && !text.startsWith("/")) {
+                takeInput(text);
+                session.steer(text);
+                notice("Steering: " + text);
+                return;
+            }
+        }
+        reader.callWidget(LineReader.ACCEPT_LINE);
+    }
+
+    /** Alt+Enter: queues a follow-up while a run is in progress, else acts like Enter, as Pi's handleFollowUp. */
+    private void followUp() {
+        String text = reader.getBuffer().toString().strip();
+        synchronized (runLock) {
+            if (running() && !text.isEmpty()) {
+                takeInput(text);
+                session.followUp(text);
+                notice("Follow-up: " + text);
+                return;
+            }
+        }
+        reader.callWidget(LineReader.ACCEPT_LINE);
+    }
+
+    /** Moves the typed text into the history and clears the editor. */
+    private void takeInput(String text) {
+        reader.getHistory().add(text);
+        reader.getBuffer().clear();
+    }
+
+    /**
+     * Alt+Up and Esc: put the queued messages back in the editor above what is typed, as Pi's
+     * {@code restoreQueuedMessagesToEditor}; Esc also aborts the run in progress and does nothing otherwise.
+     */
+    private void restoreQueue(boolean abort) {
+        if (abort && !running()) {
+            return;
+        }
+        QueuedMessages queued = session.clearQueue();
+        var texts = new ArrayList<String>();
+        for (List<AgentMessage> list : List.of(queued.steering(), queued.followUps())) {
+            list.stream().map(InteractiveMode::text).filter(t -> !t.isBlank()).forEach(texts::add);
+        }
+        if (!texts.isEmpty()) {
+            String typed = reader.getBuffer().toString();
+            if (!typed.isBlank()) {
+                texts.add(typed);
+            }
+            reader.getBuffer().clear();
+            reader.getBuffer().write(String.join("\n\n", texts));
+        }
+        if (abort) {
+            session.abort();
+        } else {
+            int count = queued.steering().size() + queued.followUps().size();
+            notice(count == 0 ? "No queued messages to restore"
+                    : "Restored " + count + " queued message" + (count > 1 ? "s" : "") + " to editor");
+        }
+    }
+
+    /** Shift+Tab, as Pi's cycleThinkingLevel. */
+    private void cycleThinking() {
+        notice(session.cycleThinkingLevel()
+                .map(level -> "Thinking level: " + level.name().toLowerCase(Locale.ROOT))
+                .orElse("Current model does not support thinking"));
+    }
+
+    /** Ctrl+L: Pi opens its model selector; here it starts {@code /model} for Tab to complete. */
+    private void selectModel() {
+        reader.getBuffer().clear();
+        reader.getBuffer().write(MODEL_COMMAND + " ");
+    }
+
+    private void printStatus() {
+        Path cwd = Path.of(session.sessionManager().cwd());
+        var snapshot = new StatusLine.Snapshot(cwd, options.home(), GitBranch.of(cwd).orElse(null),
+                session.state().model(), session.state().thinking(),
+                options.models().stream().map(Model::provider).distinct().count() > 1,
+                session.sessionManager().entries(), session.state().messages());
+        status.render(snapshot, width()).forEach(reader::printAbove);
     }
 
     private void printHeader() {
         Model model = session.state().model();
         Path file = session.sessionManager().sessionFile();
-        println("piji " + Cli.version());
-        println("model " + model.provider() + "/" + model.id() + " · thinking "
+        Theme theme = options.theme();
+        reader.printAbove("piji " + Cli.version());
+        reader.printAbove("model " + model.provider() + "/" + model.id() + " · thinking "
                 + session.state().thinking().name().toLowerCase(Locale.ROOT));
-        println("session " + (file == null ? "(not saved)" : file));
-        println("Ctrl+C aborts a run · Ctrl+O tool output · Ctrl+T thinking · Ctrl+C twice or /quit exits");
-        println("");
+        reader.printAbove("session " + (file == null ? "(not saved)" : file));
+        // Two lines of keys that fit 80 columns.
+        reader.printAbove(theme.muted(
+                "Esc abort · Enter steer · Alt+Enter follow-up · Alt+Up unqueue · Ctrl+C×2 exit"));
+        reader.printAbove(theme.muted("Shift+Tab thinking · Ctrl+P/Ctrl+L model · Ctrl+O tools · Ctrl+T thinking"));
+        reader.printAbove("");
     }
 
-    /** Prints a line: above the prompt while one is shown, else appended. */
-    private void println(String line) {
-        if (reader.isReading()) {
-            reader.printAbove(line);
-        } else {
-            out.println(line);
-            out.flush();
-        }
+    private void notice(String line) {
+        reader.printAbove(options.theme().muted(line));
+    }
+
+    private int width() {
+        return terminal.getSize().getColumns();
+    }
+
+    private static String text(AgentMessage message) {
+        return message instanceof LlmMessage(UserMessage user)
+                ? user.content().stream().filter(TextContent.class::isInstance)
+                        .map(c -> ((TextContent) c).text()).collect(Collectors.joining("\n"))
+                : "";
     }
 }

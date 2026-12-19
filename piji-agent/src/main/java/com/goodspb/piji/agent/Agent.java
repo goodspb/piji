@@ -252,12 +252,18 @@ public final class Agent {
         withState(() -> followUps.add(message));
     }
 
-    /** Drops every queued steering and follow-up message. */
-    public void clearQueues() {
-        withState(() -> {
-            steering.clear();
-            followUps.clear();
-        });
+    /**
+     * Drops every queued steering and follow-up message, as Pi's {@code clearAllQueues}.
+     *
+     * @return the dropped messages, so a UI can give them back to the user
+     */
+    public QueuedMessages clearQueues() {
+        stateLock.lock();
+        try {
+            return new QueuedMessages(steering.clear(), followUps.clear());
+        } finally {
+            stateLock.unlock();
+        }
     }
 
     /**

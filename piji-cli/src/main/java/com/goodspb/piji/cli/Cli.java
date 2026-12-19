@@ -156,7 +156,10 @@ final class Cli {
                     .run(prompts, files.images());
         }
         try (Terminal terminal = environment.terminals().open()) {
-            var interactive = new InteractiveMode(current, terminal, Theme.of(terminal, environment.env()));
+            var options = new InteractiveMode.Options(Theme.of(terminal, environment.env()), environment.home(),
+                    ModelSelection.available(config.registry(), config.hasAuth()),
+                    config.settings().defaultThinkingLevel());
+            var interactive = new InteractiveMode(current, terminal, options);
             return interactive.run(prompts, files.images());
         }
     }

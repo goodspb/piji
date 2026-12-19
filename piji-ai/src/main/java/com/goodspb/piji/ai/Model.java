@@ -1,5 +1,6 @@
 package com.goodspb.piji.ai;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -114,5 +115,46 @@ public record Model(
      */
     public boolean acceptsImages() {
         return input.contains(InputType.IMAGE);
+    }
+
+    /**
+     * Returns the thinking levels this model can be set to, as Pi's {@code getSupportedThinkingLevels}: only
+     * {@code off} without reasoning, else {@code off} through {@code high}. Pi offers {@code xhigh} and
+     * {@code max} only to models that map them explicitly; piji's models do not, and providers send them as
+     * {@code high}.
+     *
+     * @return the levels, lowest first
+     */
+    public List<ThinkingLevel> thinkingLevels() {
+        return reasoning
+                ? List.of(ThinkingLevel.OFF, ThinkingLevel.MINIMAL, ThinkingLevel.LOW, ThinkingLevel.MEDIUM,
+                        ThinkingLevel.HIGH)
+                : List.of(ThinkingLevel.OFF);
+    }
+
+    /**
+     * Returns the nearest level this model supports, as Pi's {@code clampThinkingLevel}: the level itself if
+     * supported, else the next higher supported level, else the next lower one.
+     *
+     * @param level the requested level
+     * @return a level from {@link #thinkingLevels()}
+     */
+    public ThinkingLevel clampThinking(ThinkingLevel level) {
+        List<ThinkingLevel> levels = thinkingLevels();
+        if (levels.contains(level)) {
+            return level;
+        }
+        ThinkingLevel[] all = ThinkingLevel.values();
+        for (int i = level.ordinal() + 1; i < all.length; i++) {
+            if (levels.contains(all[i])) {
+                return all[i];
+            }
+        }
+        for (int i = level.ordinal() - 1; i >= 0; i--) {
+            if (levels.contains(all[i])) {
+                return all[i];
+            }
+        }
+        return levels.getFirst();
     }
 }

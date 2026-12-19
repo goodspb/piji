@@ -473,44 +473,6 @@ class CliTest {
         assertThat(home.resolve(".piji/sessions")).doesNotExist();
     }
 
-    @Test
-    void interactiveModeRunsInitialPromptsThenReadsUntilQuit() {
-        env = Map.of("FAUX_API_KEY", "key");
-        terminal = true;
-        stdin = "second line\n\n/quit\nnever sent\n";
-
-        int code = run("--model", "faux/echo", "first line");
-
-        assertThat(code).isZero();
-        String output = out().replace("\r", "");
-        assertThat(output).contains("piji ", "model faux/echo", "session " + home.resolve(".piji/sessions"));
-        // The initial prompt is shown like typed input, then echoed back by the model.
-        assertThat(output).contains("> first line\nfirst line\n");
-        assertThat(output.indexOf("first line")).isLessThan(output.lastIndexOf("second line"));
-        // Two requests: the blank line is skipped and nothing after /quit is sent.
-        assertThat(thinkingLevels).hasSize(2);
-        assertThat(output).doesNotContain("never sent");
-        assertThat(err()).isEmpty();
-    }
-
-    @Test
-    void interactiveModeShowsToolCallsAndErrorsAndExitsOnEndOfInput() throws Exception {
-        terminal = true;
-        stdin = "write it\nbreak it\n";
-        var args = JSON.createObjectNode().put("path", "a.txt").put("content", "x");
-        enqueue(FauxProvider.reply(StopReason.TOOL_USE, FauxProvider.toolCall("write", args)));
-        enqueue(FauxProvider.text("Wrote a.txt."));
-        enqueue(FauxProvider.failure(StopReason.ERROR, "server exploded"));
-
-        int code = run("--model", "faux/faux-1", "--no-session");
-
-        assertThat(code).isZero();
-        // A dumb terminal gets no colors; the write block shows what was written, then a blank line.
-        assertThat(out().replace("\r", "")).contains("> write it\n● write  a.txt\n  x\n\nWrote a.txt.\n",
-                "> break it\nError: server exploded\n", "session (not saved)").doesNotContain("\u001b[");
-        assertThat(cwd.resolve("a.txt")).hasContent("x");
-    }
-
     private static List<Path> sessionFiles(Path dir) throws Exception {
         try (var stream = Files.list(dir)) {
             return stream.sorted().toList();

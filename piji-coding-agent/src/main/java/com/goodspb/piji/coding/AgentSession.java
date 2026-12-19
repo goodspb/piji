@@ -6,6 +6,7 @@ import com.goodspb.piji.agent.AgentMessage;
 import com.goodspb.piji.agent.AgentState;
 import com.goodspb.piji.agent.AgentTool;
 import com.goodspb.piji.agent.LlmMessage;
+import com.goodspb.piji.agent.QueuedMessages;
 import com.goodspb.piji.agent.Subscription;
 import com.goodspb.piji.ai.ImageContent;
 import com.goodspb.piji.ai.Model;
@@ -70,7 +71,11 @@ public final class AgentSession {
         SessionManager sessions = options.sessionManager();
         SessionContext restored = sessions.buildContext();
         Model model = agentOptions.model();
-        ThinkingLevel thinking = agentOptions.thinking();
+        // As Pi's createAgentSession, a level the model cannot use is clamped, so off without reasoning.
+        ThinkingLevel thinking = model.clampThinking(agentOptions.thinking());
+        if (thinking != agentOptions.thinking()) {
+            agent.setThinkingLevel(thinking);
+        }
         if (restored.messages().isEmpty()) {
             var definitions = agentOptions.tools().stream().map(AgentTool::definition).toList();
             // A fixed timestamp, as in Agent, so the same options always give the same transcript.
@@ -174,19 +179,59 @@ public final class AgentSession {
         if (!previous.provider().equals(model.provider()) || !previous.id().equals(model.id())) {
             sessions.appendModelChange(model.provider(), model.id());
         }
+        // The current level may not suit the new model.
+        setThinkingLevel(agent.state().thinking());
     }
 
     /**
-     * Sets the thinking level for later runs.
+     * Sets the thinking level for later runs, clamped to what the model supports as Pi does; only a change is
+     * recorded in the session.
      *
-     * @param thinking the level
+     * @param thinking the requested level
+     * @return the level set
      */
-    public void setThinkingLevel(ThinkingLevel thinking) {
+    public ThinkingLevel setThinkingLevel(ThinkingLevel thinking) {
         ThinkingLevel previous = agent.state().thinking();
-        agent.setThinkingLevel(thinking);
-        if (previous != thinking) {
-            sessions.appendThinkingLevelChange(thinking);
+        ThinkingLevel effective = agent.state().model().clampThinking(thinking);
+        agent.setThinkingLevel(effective);
+        if (previous != effective) {
+            sessions.appendThinkingLevelChange(effective);
         }
+        return effective;
+    }
+
+    /**
+     * Returns the thinking levels the current model supports.
+     *
+     * @return the levels, lowest first; only {@code off} without reasoning
+     */
+    public List<ThinkingLevel> thinkingLevels() {
+        return agent.state().model().thinkingLevels();
+    }
+
+    /**
+     * Moves to the next supported thinking level, wrapping around, as Pi's {@code cycleThinkingLevel}.
+     *
+     * @return the new level, or empty if the model does not support thinking
+     */
+    public Optional<ThinkingLevel> cycleThinkingLevel() {
+        Model model = agent.state().model();
+        if (!model.reasoning()) {
+            return Optional.empty();
+        }
+        List<ThinkingLevel> levels = model.thinkingLevels();
+        int next = (levels.indexOf(agent.state().thinking()) + 1) % levels.size();
+        return Optional.of(setThinkingLevel(levels.get(next)));
+    }
+
+    /**
+     * Drops the queued steering and follow-up messages, as Pi's {@code clearQueue}, so a UI can put their text
+     * back in the editor.
+     *
+     * @return the dropped messages
+     */
+    public QueuedMessages clearQueue() {
+        return agent.clearQueues();
     }
 
     /**
