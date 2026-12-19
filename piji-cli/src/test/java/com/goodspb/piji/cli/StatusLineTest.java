@@ -77,7 +77,7 @@ class StatusLineTest {
                 .isEqualTo("?/10k" + " ".repeat(30) + "plain");
         var full = List.of(answer(StopReason.STOP, new Usage(9_500, 0, 0, 0, 9_500, UsageCost.ZERO)));
         assertThat(new StatusLine(Theme.ANSI).render(snapshot(PLAIN, full), 40).get(1))
-                .contains("\u001b[31m95.0%/10k\u001b[39m");
+                .contains("\u001b[38;5;174m95.0%/10k\u001b[39m");
     }
 
     @Test

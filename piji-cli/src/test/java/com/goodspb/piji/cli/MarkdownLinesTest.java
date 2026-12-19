@@ -37,7 +37,7 @@ class MarkdownLinesTest {
         var markdown = new MarkdownLines(Theme.ANSI, () -> 80);
 
         assertThat(markdown.inline("a **b** c")).isEqualTo("a \u001b[1mb\u001b[22m c");
-        assertThat(markdown.inline("`**x**`")).isEqualTo("\u001b[35m**x**\u001b[39m");
+        assertThat(markdown.inline("`**x**`")).isEqualTo("\u001b[38;5;140m**x**\u001b[39m");
         assertThat(markdown.inline("*it* and ~~gone~~")).isEqualTo("\u001b[3mit\u001b[23m and \u001b[9mgone\u001b[29m");
         var plain = new MarkdownLines(Theme.PLAIN, () -> 80);
         assertThat(plain.inline("[docs](https://x.dev) [https://y.dev](https://y.dev)"))
@@ -46,9 +46,9 @@ class MarkdownLinesTest {
 
     @Test
     void aHeadingKeepsItsBoldAndColorAfterInnerSpans() {
-        assertThat(render(Theme.ANSI, "## a **b** `c` d")).containsExactly("\u001b[33m\u001b[1ma "
+        assertThat(render(Theme.ANSI, "## a **b** `c` d")).containsExactly("\u001b[38;5;172m\u001b[1ma "
                 + "\u001b[1mb\u001b[22m\u001b[1m "
-                + "\u001b[35mc\u001b[39m\u001b[33m d\u001b[22m\u001b[39m");
+                + "\u001b[38;5;140mc\u001b[39m\u001b[38;5;172m d\u001b[22m\u001b[39m");
     }
 
     @Test

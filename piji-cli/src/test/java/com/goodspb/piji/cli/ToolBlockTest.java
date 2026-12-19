@@ -77,8 +77,8 @@ class ToolBlockTest {
                 .withDetails(JSON.createObjectNode().put("diff", " 1 keep\n-2 old\n+2 new\n   ..."));
 
         assertThat(new ToolBlock(Theme.ANSI).render(new ToolBlock.Call("edit", args("path", "a.txt"), result, false),
-                false).lines()).containsExactly("\u001b[1m● edit\u001b[22m  a.txt", "  \u001b[90m 1 keep\u001b[39m",
-                "  \u001b[31m-2 old\u001b[39m", "  \u001b[32m+2 new\u001b[39m", "  \u001b[90m   ...\u001b[39m");
+                false).lines()).containsExactly("\u001b[1m● edit\u001b[22m  a.txt", "  \u001b[38;5;145m 1 keep\u001b[39m",
+                "  \u001b[38;5;174m-2 old\u001b[39m", "  \u001b[38;5;72m+2 new\u001b[39m", "  \u001b[38;5;145m   ...\u001b[39m");
     }
 
     @Test
