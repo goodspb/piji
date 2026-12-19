@@ -79,7 +79,9 @@ class InteractiveModeTest {
                 (command, input) -> {
                     copied.add(input);
                     return true;
-                });
+                },
+                // Fixed, so /copy takes the same route everywhere: on Linux without DISPLAY it would use OSC 52.
+                "Mac OS X");
         return CompletableFuture.supplyAsync(() -> new Cli(environment).run(args));
     }
 

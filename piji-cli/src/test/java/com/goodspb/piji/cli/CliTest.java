@@ -81,7 +81,8 @@ class CliTest {
                 // A dumb terminal on the same streams stands in for the user's terminal.
                 () -> TerminalBuilder.builder().system(false).type(Terminal.TYPE_DUMB).attributes(noEcho())
                         .streams(new ByteArrayInputStream(stdin.getBytes(StandardCharsets.UTF_8)), out).build(),
-                (command, input) -> false);
+                (command, input) -> false,
+                "Mac OS X");
         return new Cli(environment).run(args);
     }
 

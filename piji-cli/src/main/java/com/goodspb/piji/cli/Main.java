@@ -38,7 +38,8 @@ public final class Main {
                 env -> PijiAi.builder().environment(env).builtIns(PijiAi.httpClient(env)).build(),
                 ModelRegistry.builtIn(),
                 () -> TerminalBuilder.builder().system(true).build(),
-                Clipboard::runProcess));
+                Clipboard::runProcess,
+                System.getProperty("os.name", "")));
 
         var finished = new AtomicBoolean();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {

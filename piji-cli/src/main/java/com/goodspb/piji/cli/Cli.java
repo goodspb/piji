@@ -63,6 +63,7 @@ final class Cli {
      * @param builtInModels the models known without a {@code models.json}
      * @param terminals opens the terminal for interactive mode
      * @param clipboard runs the clipboard commands of {@code /copy}
+     * @param os the operating system name, as the {@code os.name} property gives it; picks the clipboard commands
      */
     record Environment(
             Path cwd,
@@ -76,7 +77,8 @@ final class Cli {
             Function<UnaryOperator<@Nullable String>, PijiAi> ai,
             ModelRegistry builtInModels,
             TerminalFactory terminals,
-            Clipboard.Runner clipboard) {}
+            Clipboard.Runner clipboard,
+            String os) {}
 
     /** Opens the terminal for interactive mode. */
     @FunctionalInterface
@@ -168,7 +170,7 @@ final class Cli {
             var options = new InteractiveMode.Options(Theme.of(terminal, environment.env()), environment.home(),
                     ModelSelection.available(config.registry(), config.hasAuth()),
                     config.settings().defaultThinkingLevel(), sessionDir,
-                    new Clipboard(System.getProperty("os.name", ""), environment.env(), environment.clipboard(),
+                    new Clipboard(environment.os(), environment.env(), environment.clipboard(),
                             sequence -> {
                                 terminal.writer().print(sequence);
                                 terminal.flush();
