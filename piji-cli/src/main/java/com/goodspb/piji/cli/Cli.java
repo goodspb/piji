@@ -10,8 +10,14 @@ import com.goodspb.piji.coding.AgentSession;
 import com.goodspb.piji.coding.AuthStorage;
 import com.goodspb.piji.coding.CodingTools;
 import com.goodspb.piji.coding.ContextFiles;
+import com.goodspb.piji.coding.FileArguments;
 import com.goodspb.piji.coding.SessionOptions;
 import com.goodspb.piji.coding.Settings;
+import com.goodspb.piji.coding.session.SessionContext;
+import com.goodspb.piji.coding.session.SessionContext.ModelRef;
+import com.goodspb.piji.coding.session.SessionEntry;
+import com.goodspb.piji.coding.session.SessionException;
+import com.goodspb.piji.coding.session.SessionManager;
 import com.goodspb.piji.coding.tools.BashTool;
 import java.io.IOException;
 import java.io.InputStream;
@@ -22,6 +28,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 
@@ -87,7 +94,7 @@ final class Cli {
             err.println("Error: " + e.getMessage());
             err.println("Run 'piji --help' for usage.");
             return EXIT_ERROR;
-        } catch (ModelSelection.SelectionException | AuthStorage.AuthException | IOException e) {
+        } catch (ModelSelection.SelectionException | AuthStorage.AuthException | IOException | SessionException e) {
             err.println("Error: " + e.getMessage());
             return EXIT_ERROR;
         }
@@ -112,18 +119,44 @@ final class Cli {
             environment.out().println("piji " + version());
             return EXIT_OK;
         }
+        Config config = config(args);
+        if (args.listModels() != null) {
+            ModelList.print(ModelSelection.available(config.registry(), config.hasAuth()), args.listModels(),
+                    environment.out());
+            return EXIT_OK;
+        }
         boolean print = args.print() || args.mode() == CliArgs.Mode.JSON || !environment.stdinIsTerminal()
                 || !environment.stdoutIsTerminal();
         if (!print) {
             throw new CliArgs.UsageException("Interactive mode is not available yet; use -p or --mode json");
         }
-        List<String> prompts = prompts(args.messages(), readStdin());
+        FileArguments.Processed files = FileArguments.process(args.fileArgs(), environment.cwd());
+        List<String> prompts = prompts(args.messages(), files.text(), readStdin());
         if (prompts.isEmpty()) {
             throw new CliArgs.UsageException("No message given");
         }
-        var current = AgentSession.create(sessionOptions(args));
+        SessionManager sessions = SessionSelection.open(args, environment.cwd(),
+                SessionManager.defaultSessionDir(config.agentDir(), environment.cwd()));
+        var current = AgentSession.create(sessionOptions(args, config, sessions));
         session = current;
-        return new PrintMode(current, args.mode(), environment.out(), environment.err()).run(prompts);
+        return new PrintMode(current, args.mode(), environment.out(), environment.err()).run(prompts, files.images());
+    }
+
+    /** What every command reads from {@code ~/.piji} and the project before it runs. */
+    private record Config(
+            Path agentDir, Consumer<String> warn, Settings settings, AuthStorage auth, ModelRegistry registry,
+            @Nullable String apiKey, Predicate<String> hasAuth) {}
+
+    private Config config(CliArgs args) throws ModelSelection.SelectionException, AuthStorage.AuthException {
+        Path agentDir = environment.home().resolve(".piji");
+        Consumer<String> warn = warning -> environment.err().println("Warning: " + warning);
+        Settings settings = Settings.load(environment.cwd(), agentDir, warn);
+        AuthStorage auth = AuthStorage.load(agentDir.resolve("auth.json"));
+        var registry = ModelSelection.registry(environment.builtInModels(), agentDir.resolve("models.json"));
+        String apiKey = args.apiKey();
+        Predicate<String> hasAuth = provider -> apiKey != null || auth.apiKey(provider) != null
+                || ModelSelection.hasEnvKey(provider, environment.env());
+        return new Config(agentDir, warn, settings, auth, registry, apiKey, hasAuth);
     }
 
     /**
@@ -136,24 +169,19 @@ final class Cli {
         return model.reasoning() && !openAiCompletions ? ThinkingLevel.MEDIUM : ThinkingLevel.OFF;
     }
 
-    private SessionOptions sessionOptions(CliArgs args)
-            throws CliArgs.UsageException, ModelSelection.SelectionException, AuthStorage.AuthException {
-        Path agentDir = environment.home().resolve(".piji");
-        Consumer<String> warn = warning -> environment.err().println("Warning: " + warning);
-        Settings settings = Settings.load(environment.cwd(), agentDir, warn);
-        AuthStorage auth = AuthStorage.load(agentDir.resolve("auth.json"));
-        var registry = ModelSelection.registry(environment.builtInModels(), agentDir.resolve("models.json"));
-        String apiKey = args.apiKey();
-        Model model = ModelSelection.select(registry, args.provider(), args.model(), settings,
-                provider -> apiKey != null || auth.apiKey(provider) != null
-                        || ModelSelection.hasEnvKey(provider, environment.env()));
-        ThinkingLevel thinking = args.thinking() != null ? args.thinking()
-                : settings.defaultThinkingLevel() != null ? settings.defaultThinkingLevel()
-                : defaultThinking(model);
+    private SessionOptions sessionOptions(CliArgs args, Config config, SessionManager sessions)
+            throws CliArgs.UsageException, ModelSelection.SelectionException {
+        Settings settings = config.settings();
+        SessionContext restored = sessions.buildContext();
+        boolean continuing = !restored.messages().isEmpty();
+        Model model = model(args, config, restored, continuing);
+        ThinkingLevel thinking = thinking(args, settings, sessions, restored, continuing, model);
         Path shell = settings.shellPath() == null ? BashTool.DEFAULT_SHELL : Path.of(settings.shellPath());
         List<AgentTool> tools = args.tools() != null
                 ? tools(args.tools(), shell, "Unknown tool")
                 : tools(settings.toolNames(), shell, "Unknown tool in the defaultTools setting");
+        String apiKey = config.apiKey();
+        AuthStorage auth = config.auth();
         // Pi's order: --api-key, then auth.json; piji-ai falls back to the environment variable.
         return SessionOptions.builder(model)
                 .cwd(environment.cwd())
@@ -164,8 +192,50 @@ final class Cli {
                         : auth.apiKey(provider))
                 .customPrompt(args.systemPrompt())
                 .appendSystemPrompt(args.appendSystemPrompt() == null ? "" : args.appendSystemPrompt())
-                .contextFiles(args.noContextFiles() ? List.of() : ContextFiles.load(environment.cwd(), agentDir, warn))
+                .contextFiles(args.noContextFiles() ? List.of()
+                        : ContextFiles.load(environment.cwd(), config.agentDir(), config.warn()))
+                .sessionManager(sessions)
                 .build();
+    }
+
+    /**
+     * Pi's {@code createAgentSession}: a continued session keeps its model if no model was named and the model
+     * still has credentials; otherwise the usual selection, with a warning when the recorded model is lost.
+     */
+    private Model model(CliArgs args, Config config, SessionContext restored, boolean continuing)
+            throws ModelSelection.SelectionException {
+        ModelRef recorded = restored.model();
+        if (args.model() == null && args.provider() == null && continuing && recorded != null) {
+            var found = ModelSelection.restore(config.registry(), recorded.provider(), recorded.modelId(),
+                    config.hasAuth());
+            if (found.isPresent()) {
+                return found.get();
+            }
+            Model fallback = ModelSelection.select(config.registry(), null, null, config.settings(),
+                    config.hasAuth());
+            config.warn().accept("Could not restore model " + recorded.provider() + "/" + recorded.modelId()
+                    + ". Using " + fallback.provider() + "/" + fallback.id());
+            return fallback;
+        }
+        return ModelSelection.select(config.registry(), args.provider(), args.model(), config.settings(),
+                config.hasAuth());
+    }
+
+    /**
+     * Pi's order: {@code --thinking}; for a continued session its recorded level, or the settings default if it
+     * never recorded one; else the settings default; else {@link #defaultThinking(Model)}.
+     */
+    private static ThinkingLevel thinking(CliArgs args, Settings settings, SessionManager sessions,
+            SessionContext restored, boolean continuing, Model model) {
+        if (args.thinking() != null) {
+            return args.thinking();
+        }
+        boolean recorded = sessions.branchPath().stream()
+                .anyMatch(SessionEntry.ThinkingLevelChangeEntry.class::isInstance);
+        if (continuing && recorded) {
+            return restored.thinkingLevel();
+        }
+        return settings.defaultThinkingLevel() != null ? settings.defaultThinkingLevel() : defaultThinking(model);
     }
 
     /** Pi's {@code applyHttpProxySettings}: the setting fills {@code HTTP_PROXY} and {@code HTTPS_PROXY} when unset. */
@@ -196,17 +266,24 @@ final class Cli {
         return selected;
     }
 
-    /** Pi's rule: piped stdin and the first message form the first prompt; the rest follow one by one. */
-    static List<String> prompts(List<String> messages, @Nullable String stdin) {
-        var prompts = new ArrayList<String>();
-        if (stdin != null && !messages.isEmpty()) {
-            prompts.add(stdin + "\n\n" + messages.getFirst());
-            prompts.addAll(messages.subList(1, messages.size()));
-        } else if (stdin != null) {
-            prompts.add(stdin);
-        } else {
-            prompts.addAll(messages);
+    /**
+     * Pi's {@code buildInitialMessage}: the {@code @file} text goes right before the first message, and piped
+     * stdin goes before both; the remaining messages follow one by one.
+     */
+    static List<String> prompts(List<String> messages, String fileText, @Nullable String stdin) {
+        var rest = new ArrayList<>(messages);
+        String first = rest.isEmpty() ? null : rest.removeFirst();
+        if (!fileText.isEmpty()) {
+            first = first == null ? fileText : fileText + first;
         }
+        if (stdin != null) {
+            first = first == null ? stdin : stdin + "\n\n" + first;
+        }
+        var prompts = new ArrayList<String>();
+        if (first != null) {
+            prompts.add(first);
+        }
+        prompts.addAll(rest);
         return prompts;
     }
 

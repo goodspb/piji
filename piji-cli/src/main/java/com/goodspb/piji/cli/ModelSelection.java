@@ -7,8 +7,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
@@ -21,6 +23,10 @@ final class ModelSelection {
      * {@code defaultModelPerProvider}, limited to the built-in providers.
      */
     static final Map<String, String> DEFAULT_MODELS = defaults();
+
+    /** Shown when no provider has credentials. */
+    static final String NO_MODELS = "No model available. Set an API key such as ANTHROPIC_API_KEY or"
+            + " OPENAI_API_KEY, add one to ~/.piji/auth.json, or choose a model with --model provider/id.";
 
     private ModelSelection() {}
 
@@ -105,8 +111,7 @@ final class ModelSelection {
                 }
             }
         }
-        throw new SelectionException("No model available. Set an API key such as ANTHROPIC_API_KEY or"
-                + " OPENAI_API_KEY, add one to ~/.piji/auth.json, or choose a model with --model provider/id.");
+        throw new SelectionException(NO_MODELS);
     }
 
     private static Model named(ModelRegistry registry, @Nullable String provider, String model)
@@ -128,6 +133,31 @@ final class ModelSelection {
         }
         throw new SelectionException("Model " + model + " is offered by several providers; use --model"
                 + " provider/" + model);
+    }
+
+    /**
+     * Finds the model a session last used, as Pi's {@code createAgentSession} restores it: only if it is still
+     * known and its provider has credentials.
+     *
+     * @param registry the known models
+     * @param provider the recorded provider
+     * @param id the recorded model id
+     * @param hasAuth tells whether a provider has an API key
+     * @return the model, if it can be used
+     */
+    static Optional<Model> restore(ModelRegistry registry, String provider, String id, Predicate<String> hasAuth) {
+        return hasAuth.test(provider) ? registry.find(provider, id) : Optional.empty();
+    }
+
+    /**
+     * Returns the models whose provider has credentials, as Pi's {@code getAvailable}.
+     *
+     * @param registry the known models
+     * @param hasAuth tells whether a provider has an API key
+     * @return the available models
+     */
+    static List<Model> available(ModelRegistry registry, Predicate<String> hasAuth) {
+        return registry.all().stream().filter(model -> hasAuth.test(model.provider())).toList();
     }
 
     /**

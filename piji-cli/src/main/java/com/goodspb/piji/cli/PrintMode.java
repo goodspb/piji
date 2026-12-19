@@ -4,18 +4,20 @@ import com.goodspb.piji.agent.AgentMessage;
 import com.goodspb.piji.agent.LlmMessage;
 import com.goodspb.piji.ai.AssistantContent;
 import com.goodspb.piji.ai.AssistantMessage;
+import com.goodspb.piji.ai.ImageContent;
 import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.coding.AgentSession;
 import java.io.PrintStream;
 import java.util.List;
+import java.util.concurrent.CompletionException;
 import org.jspecify.annotations.Nullable;
 
 /**
  * Sends the prompts one by one and writes the result; a port of Pi's {@code runPrintMode}.
  *
- * <p>Text mode writes the final assistant text to stdout and failures to stderr. JSON mode writes every
- * event as one line and always exits with 0, as in Pi: failures are in the events.
+ * <p>Text mode writes the final assistant text to stdout and failures to stderr. JSON mode writes the session
+ * header, then every event as one line, and exits with 0, as in Pi: failures are in the events.
  */
 final class PrintMode {
 
@@ -35,16 +37,26 @@ final class PrintMode {
      * Runs the prompts in order.
      *
      * @param prompts the prompts, at least one
+     * @param images attached to the first prompt
      * @return the exit code
      */
-    int run(List<String> prompts) {
+    int run(List<String> prompts, List<ImageContent> images) {
+        if (mode == CliArgs.Mode.JSON) {
+            // Pi writes the session header first.
+            out.println(session.sessionManager().header().toJson().toString());
+        }
         var subscription = mode == CliArgs.Mode.JSON
                 ? session.subscribe(event -> out.println(JsonEvents.encode(event).toString()))
                 : null;
         try {
-            for (String prompt : prompts) {
-                session.prompt(prompt).join();
+            for (int i = 0; i < prompts.size(); i++) {
+                session.prompt(prompts.get(i), i == 0 ? images : List.of()).join();
             }
+        } catch (CompletionException e) {
+            // The run failed outright, as when the session file cannot be written.
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            err.println("Error: " + cause.getMessage());
+            return Cli.EXIT_ERROR;
         } finally {
             if (subscription != null) {
                 subscription.close();

@@ -1,6 +1,7 @@
 package com.goodspb.piji.cli;
 
 import com.goodspb.piji.ai.ThinkingLevel;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import org.jspecify.annotations.Nullable;
@@ -23,8 +24,13 @@ import picocli.CommandLine.ParseResult;
  * @param appendSystemPrompt text appended to the system prompt, or {@code null}
  * @param apiKey the API key for the model's provider, or {@code null}
  * @param noContextFiles whether to skip loading {@code AGENTS.md} and {@code CLAUDE.md} files
+ * @param continueSession whether to continue the most recent session of the working directory
+ * @param session a session file path, or a session id or id prefix, to open; or {@code null}
+ * @param noSession whether to keep the session in memory only
+ * @param listModels the search for {@code --list-models}: empty to list all, {@code null} if not given
  * @param help whether to print the usage and exit
  * @param version whether to print the version and exit
+ * @param fileArgs the {@code @file} arguments, without the {@code @}
  * @param messages the messages to send, in order
  */
 record CliArgs(
@@ -38,8 +44,13 @@ record CliArgs(
         @Nullable String appendSystemPrompt,
         @Nullable String apiKey,
         boolean noContextFiles,
+        boolean continueSession,
+        @Nullable String session,
+        boolean noSession,
+        @Nullable String listModels,
         boolean help,
         boolean version,
+        List<String> fileArgs,
         List<String> messages) {
 
     /** How print mode writes its output. */
@@ -52,6 +63,7 @@ record CliArgs(
 
     CliArgs {
         tools = tools == null ? null : List.copyOf(tools);
+        fileArgs = List.copyOf(fileArgs);
         messages = List.copyOf(messages);
     }
 
@@ -73,7 +85,7 @@ record CliArgs(
         var spec = CommandSpec.create().name("piji");
         spec.usageMessage()
                 .description("A coding agent in your terminal.")
-                .customSynopsis("piji [options] [message ...]");
+                .customSynopsis("piji [options] [@file ...] [message ...]");
         spec.addOption(option("--provider", "<name>", "Provider of the model"));
         spec.addOption(option("--model", "<id>", "Model id or provider/id"));
         spec.addOption(option("--thinking", "<level>", "Thinking level: off, minimal, low, medium, high, xhigh"));
@@ -84,6 +96,11 @@ record CliArgs(
         spec.addOption(option("--append-system-prompt", "<text>", "Append text to the system prompt"));
         spec.addOption(option("--api-key", "<key>", "API key for the model's provider"));
         spec.addOption(flag("Disable AGENTS.md and CLAUDE.md discovery and loading", "-nc", "--no-context-files"));
+        spec.addOption(flag("Continue the most recent session for the current directory", "-c", "--continue"));
+        spec.addOption(option("--session", "<path|id>", "Use a specific session file, or a session id or prefix"));
+        spec.addOption(flag("Don't save the session (ephemeral)", "--no-session"));
+        spec.addOption(OptionSpec.builder("--list-models").paramLabel("[search]").arity("0..1").fallbackValue("")
+                .type(String.class).description("List available models, with an optional fuzzy search").build());
         spec.addOption(flag("Print the version and exit", "-v", "--version"));
         spec.addOption(flag("Print this help and exit", "-h", "--help"));
         spec.addPositional(PositionalParamSpec.builder()
@@ -91,7 +108,7 @@ record CliArgs(
                 .arity("0..*")
                 .type(List.class)
                 .auxiliaryTypes(String.class)
-                .description("Messages to send; each is a separate prompt")
+                .description("Messages to send; each is a separate prompt. @file adds a file to the first one")
                 .build());
         return spec;
     }
@@ -106,12 +123,22 @@ record CliArgs(
     static CliArgs parse(String... args) throws UsageException {
         ParseResult result;
         try {
-            result = new CommandLine(spec()).parseArgs(args);
+            // picocli would read `@file` arguments as its own argument files; piji gives them to the model.
+            result = new CommandLine(spec()).setExpandAtFiles(false).parseArgs(args);
         } catch (CommandLine.ParameterException e) {
             throw new UsageException(e.getMessage());
         }
         String tools = result.matchedOptionValue("--tools", null);
-        List<String> messages = result.matchedPositionalValue(0, List.of());
+        List<String> positionals = result.matchedPositionalValue(0, List.of());
+        var fileArgs = new ArrayList<String>();
+        var messages = new ArrayList<String>();
+        for (String positional : positionals) {
+            if (positional.startsWith("@")) {
+                fileArgs.add(positional.substring(1));
+            } else {
+                messages.add(positional);
+            }
+        }
         return new CliArgs(
                 result.matchedOptionValue("--provider", null),
                 result.matchedOptionValue("--model", null),
@@ -123,8 +150,13 @@ record CliArgs(
                 result.matchedOptionValue("--append-system-prompt", null),
                 result.matchedOptionValue("--api-key", null),
                 result.hasMatchedOption("--no-context-files"),
+                result.hasMatchedOption("--continue"),
+                result.matchedOptionValue("--session", null),
+                result.hasMatchedOption("--no-session"),
+                result.hasMatchedOption("--list-models") ? result.matchedOptionValue("--list-models", "") : null,
                 result.hasMatchedOption("--help"),
                 result.hasMatchedOption("--version"),
+                fileArgs,
                 messages);
     }
 

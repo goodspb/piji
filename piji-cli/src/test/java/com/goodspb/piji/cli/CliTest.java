@@ -7,6 +7,7 @@ import com.goodspb.piji.ai.ApiProvider;
 import com.goodspb.piji.ai.AssistantEventStream;
 import com.goodspb.piji.ai.AssistantMessage;
 import com.goodspb.piji.ai.Context;
+import com.goodspb.piji.ai.ImageContent;
 import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.ModelRegistry;
 import com.goodspb.piji.ai.PijiAi;
@@ -15,17 +16,20 @@ import com.goodspb.piji.ai.StreamOptions;
 import com.goodspb.piji.ai.SystemMessage;
 import com.goodspb.piji.ai.Tool;
 import com.goodspb.piji.ai.Transcripts;
-import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.ai.ThinkingLevel;
+import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.ai.provider.FauxProvider;
 import com.goodspb.piji.coding.Settings;
+import com.goodspb.piji.coding.session.SessionContext;
+import com.goodspb.piji.coding.session.SessionManager;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -70,7 +74,7 @@ class CliTest {
                 new PrintStream(out, true, StandardCharsets.UTF_8),
                 new PrintStream(err, true, StandardCharsets.UTF_8),
                 lookup -> PijiAi.builder().provider(capturingKeys()).build(),
-                ModelRegistry.empty().withModels(List.of(FauxProvider.SCRIPTED)));
+                ModelRegistry.empty().withModels(List.of(FauxProvider.SCRIPTED, FauxProvider.ECHO)));
         return new Cli(environment).run(args);
     }
 
@@ -140,7 +144,12 @@ class CliTest {
         int code = run("--mode", "json", "--model", "faux/faux-1", "Say hello");
 
         assertThat(code).isZero();
-        List<JsonNode> events = out().lines().map(JSON::readTree).toList();
+        List<JsonNode> lines = out().lines().map(JSON::readTree).toList();
+        JsonNode header = lines.getFirst();
+        assertThat(header.get("type").asString()).isEqualTo("session");
+        assertThat(header.get("version").asInt()).isEqualTo(3);
+        assertThat(header.get("cwd").asString()).isEqualTo(cwd.toString());
+        List<JsonNode> events = lines.subList(1, lines.size());
         assertThat(events.getFirst().get("type").asString()).isEqualTo("agent_start");
         assertThat(events.getLast().get("type").asString()).isEqualTo("agent_end");
         var update = events.stream().filter(e -> e.get("type").asString().equals("message_update")).findFirst()
@@ -234,7 +243,8 @@ class CliTest {
     @Test
     void helpAndVersion() {
         assertThat(run("--help")).isZero();
-        assertThat(out()).contains("Usage: piji [options] [message ...]").contains("--append-system-prompt");
+        assertThat(out()).contains("Usage: piji [options] [@file ...] [message ...]")
+                .contains("--append-system-prompt", "--continue");
 
         assertThat(run("-v")).isZero();
         assertThat(out()).contains("piji ");
@@ -361,5 +371,102 @@ class CliTest {
         assertThat(env.apply("OTHER")).isEqualTo("x");
         assertThat(env.apply("NO_PROXY")).isNull();
         assertThat(Cli.withProxy(vars::get, null).apply("HTTP_PROXY")).isNull();
+    }
+
+    @Test
+    void sessionsAreSavedAndContinueRestoresTheModelAndThinkingLevel() throws Exception {
+        env = Map.of("FAUX_API_KEY", "key");
+        assertThat(run("-p", "--model", "faux/echo", "--thinking", "high", "first")).isZero();
+        Path sessions = home.resolve(".piji/sessions")
+                .resolve("--" + cwd.toString().replaceFirst("^/", "").replaceAll("[/\\\\:]", "-") + "--");
+        List<Path> files = sessionFiles(sessions);
+        assertThat(files).hasSize(1);
+
+        assertThat(run("-c", "-p", "second")).isZero();
+        assertThat(out()).isEqualTo("first\nsecond\n");
+        assertThat(thinkingLevels).containsExactly(ThinkingLevel.HIGH, ThinkingLevel.HIGH);
+        assertThat(sessionFiles(sessions)).isEqualTo(files);
+        SessionManager saved = SessionManager.open(files.getFirst(), cwd, sessions);
+        assertThat(saved.buildContext().messages()).hasSize(5);
+
+        String prefix = saved.sessionId().substring(0, 8);
+        assertThat(run("--session", prefix, "-p", "--thinking", "low", "third")).isZero();
+        assertThat(SessionManager.open(files.getFirst(), cwd, sessions).buildContext().thinkingLevel())
+                .isEqualTo(ThinkingLevel.LOW);
+
+        assertThat(run("--no-session", "-p", "--model", "faux/echo", "fourth")).isZero();
+        assertThat(sessionFiles(sessions)).isEqualTo(files);
+        assertThat(err()).isEmpty();
+    }
+
+    @Test
+    void sessionFlagTakesAPathAndUnknownSessionsAreErrors() throws Exception {
+        env = Map.of("FAUX_API_KEY", "key");
+        Path file = cwd.resolve("chat.jsonl");
+        assertThat(run("--session", "chat.jsonl", "-p", "--model", "faux/echo", "hello")).isZero();
+        assertThat(file).exists();
+        assertThat(SessionManager.open(file, cwd, cwd).buildContext().model())
+                .isEqualTo(new SessionContext.ModelRef("faux", "echo"));
+
+        assertThat(run("--session", "nope", "-p", "x")).isEqualTo(Cli.EXIT_ERROR);
+        assertThat(err()).isEqualTo("Error: No session found matching 'nope'\n");
+    }
+
+    @Test
+    void fileArgumentsJoinTheFirstPrompt() throws Exception {
+        writeFile(cwd.resolve("notes.txt"), "\uFEFFhello world");
+        byte[] png = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0};
+        Files.write(cwd.resolve("pic.png"), png);
+        Files.createFile(cwd.resolve("empty.txt"));
+        enqueue(FauxProvider.text("ok"));
+
+        assertThat(run("-p", "--model", "faux/faux-1", "@notes.txt", "@pic.png", "@empty.txt", "Describe")).isZero();
+
+        UserMessage user = (UserMessage) requests.getFirst().messages().stream()
+                .filter(UserMessage.class::isInstance).toList().getLast();
+        assertThat(((TextContent) user.content().getFirst()).text()).isEqualTo(
+                "<file name=\"" + cwd.resolve("notes.txt") + "\">\nhello world\n</file>\n"
+                        + "<file name=\"" + cwd.resolve("pic.png") + "\"></file>\nDescribe");
+        assertThat(user.content().get(1)).isEqualTo(
+                new ImageContent("image/png", Base64.getEncoder().encodeToString(png)));
+
+        assertThat(run("-p", "--model", "faux/faux-1", "@missing.txt", "x")).isEqualTo(Cli.EXIT_ERROR);
+        assertThat(err()).isEqualTo("Error: File not found: " + cwd.resolve("missing.txt") + "\n");
+    }
+
+    @Test
+    void atArgumentsAreNotExpandedAsArgumentFiles() throws Exception {
+        // picocli resolves argument files against the process directory, so use an absolute path.
+        Path file = cwd.resolve("two-words.txt");
+        writeFile(file, "hello world");
+
+        CliArgs args = CliArgs.parse("@" + file, "question");
+
+        assertThat(args.fileArgs()).containsExactly(file.toString());
+        assertThat(args.messages()).containsExactly("question");
+    }
+
+    @Test
+    void listModelsShowsModelsWithCredentialsAndSearches() {
+        assertThat(run("--list-models")).isZero();
+        assertThat(out()).isEqualTo(ModelSelection.NO_MODELS + "\n");
+
+        out.reset();
+        env = Map.of("FAUX_API_KEY", "key");
+        assertThat(run("--list-models")).isZero();
+        assertThat(out()).startsWith("provider  model   context  max-out  thinking  images\n")
+                .contains("faux      echo    ", "faux      faux-1  ");
+
+        out.reset();
+        assertThat(run("--list-models", "echo")).isZero();
+        assertThat(out().lines().toList()).hasSize(2).last().asString().startsWith("faux      echo");
+        assertThat(cwd.resolve("../.piji")).doesNotExist();
+        assertThat(home.resolve(".piji/sessions")).doesNotExist();
+    }
+
+    private static List<Path> sessionFiles(Path dir) throws Exception {
+        try (var stream = Files.list(dir)) {
+            return stream.sorted().toList();
+        }
     }
 }
