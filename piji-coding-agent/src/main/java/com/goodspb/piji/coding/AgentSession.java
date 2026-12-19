@@ -54,7 +54,8 @@ public final class AgentSession {
         var prompt = SystemPrompt.of(agentOptions.cwd())
                 .withTools(agentOptions.tools())
                 .withCustomPrompt(options.customPrompt())
-                .withAppendSystemPrompt(options.appendSystemPrompt());
+                .withAppendSystemPrompt(options.appendSystemPrompt())
+                .withContextFiles(options.contextFiles());
         var definitions = agentOptions.tools().stream().map(AgentTool::definition).toList();
         // A fixed timestamp, as in Agent, so the same options always give the same transcript.
         var head = new SystemMessage("", prompt.withModel(agentOptions.model()).sections(), definitions,

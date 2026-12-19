@@ -22,6 +22,7 @@ import picocli.CommandLine.ParseResult;
  * @param systemPrompt replaces the default system prompt, or {@code null}
  * @param appendSystemPrompt text appended to the system prompt, or {@code null}
  * @param apiKey the API key for the model's provider, or {@code null}
+ * @param noContextFiles whether to skip loading {@code AGENTS.md} and {@code CLAUDE.md} files
  * @param help whether to print the usage and exit
  * @param version whether to print the version and exit
  * @param messages the messages to send, in order
@@ -36,6 +37,7 @@ record CliArgs(
         @Nullable String systemPrompt,
         @Nullable String appendSystemPrompt,
         @Nullable String apiKey,
+        boolean noContextFiles,
         boolean help,
         boolean version,
         List<String> messages) {
@@ -81,6 +83,7 @@ record CliArgs(
         spec.addOption(option("--system-prompt", "<text>", "Replace the default system prompt"));
         spec.addOption(option("--append-system-prompt", "<text>", "Append text to the system prompt"));
         spec.addOption(option("--api-key", "<key>", "API key for the model's provider"));
+        spec.addOption(flag("Disable AGENTS.md and CLAUDE.md discovery and loading", "-nc", "--no-context-files"));
         spec.addOption(flag("Print the version and exit", "-v", "--version"));
         spec.addOption(flag("Print this help and exit", "-h", "--help"));
         spec.addPositional(PositionalParamSpec.builder()
@@ -119,6 +122,7 @@ record CliArgs(
                 result.matchedOptionValue("--system-prompt", null),
                 result.matchedOptionValue("--append-system-prompt", null),
                 result.matchedOptionValue("--api-key", null),
+                result.hasMatchedOption("--no-context-files"),
                 result.hasMatchedOption("--help"),
                 result.hasMatchedOption("--version"),
                 messages);

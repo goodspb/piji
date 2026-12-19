@@ -9,6 +9,7 @@ import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.coding.AgentSession;
 import com.goodspb.piji.coding.AuthStorage;
 import com.goodspb.piji.coding.CodingTools;
+import com.goodspb.piji.coding.ContextFiles;
 import com.goodspb.piji.coding.SessionOptions;
 import com.goodspb.piji.coding.Settings;
 import com.goodspb.piji.coding.tools.BashTool;
@@ -19,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
@@ -137,8 +139,8 @@ final class Cli {
     private SessionOptions sessionOptions(CliArgs args)
             throws CliArgs.UsageException, ModelSelection.SelectionException, AuthStorage.AuthException {
         Path agentDir = environment.home().resolve(".piji");
-        Settings settings = Settings.load(environment.cwd(), agentDir,
-                warning -> environment.err().println("Warning: " + warning));
+        Consumer<String> warn = warning -> environment.err().println("Warning: " + warning);
+        Settings settings = Settings.load(environment.cwd(), agentDir, warn);
         AuthStorage auth = AuthStorage.load(agentDir.resolve("auth.json"));
         var registry = ModelSelection.registry(environment.builtInModels(), agentDir.resolve("models.json"));
         String apiKey = args.apiKey();
@@ -162,6 +164,7 @@ final class Cli {
                         : auth.apiKey(provider))
                 .customPrompt(args.systemPrompt())
                 .appendSystemPrompt(args.appendSystemPrompt() == null ? "" : args.appendSystemPrompt())
+                .contextFiles(args.noContextFiles() ? List.of() : ContextFiles.load(environment.cwd(), agentDir, warn))
                 .build();
     }
 

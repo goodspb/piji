@@ -331,6 +331,27 @@ class CliTest {
     }
 
     @Test
+    void contextFilesGoIntoTheSystemPromptUnlessDisabled() throws Exception {
+        writeFile(home.resolve(".piji/AGENTS.md"), "Global rule.");
+        writeFile(cwd.resolve("AGENTS.md"), "Project rule.");
+        enqueue(FauxProvider.text("one"));
+        enqueue(FauxProvider.text("two"));
+
+        assertThat(run("-p", "--model", "faux/faux-1", "hi")).isZero();
+        String prompt = Transcripts.systemText(
+                Transcripts.currentSystemMessage(requests.get(0).messages()).orElseThrow());
+        assertThat(prompt).contains("<project_instructions path=\"" + home.resolve(".piji/AGENTS.md")
+                        + "\">\nGlobal rule.\n</project_instructions>")
+                .contains("<project_instructions path=\"" + cwd.resolve("AGENTS.md") + "\">\nProject rule.");
+        assertThat(prompt.indexOf("Global rule.")).isLessThan(prompt.indexOf("Project rule."));
+
+        assertThat(run("-p", "-nc", "--model", "faux/faux-1", "hi")).isZero();
+        String without = Transcripts.systemText(
+                Transcripts.currentSystemMessage(requests.get(1).messages()).orElseThrow());
+        assertThat(without).doesNotContain("Global rule.").doesNotContain("Project rule.");
+    }
+
+    @Test
     void httpProxySettingFillsUnsetProxyVariables() {
         Map<String, String> vars = Map.of("HTTPS_PROXY", "http://env:1", "OTHER", "x");
         UnaryOperator<@Nullable String> env = Cli.withProxy(vars::get, "http://setting:2");

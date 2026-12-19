@@ -19,8 +19,14 @@ import org.jspecify.annotations.Nullable;
  * @param customPrompt replaces the default preamble and drops the tool list and rules; {@code null} for the
  *     default
  * @param appendSystemPrompt text appended as the {@code addendum} section; empty for none
+ * @param contextFiles project instructions shown in the {@code project_context} section, such as those found by
+ *     {@link ContextFiles#load}
  */
-public record SessionOptions(AgentOptions agent, @Nullable String customPrompt, String appendSystemPrompt) {
+public record SessionOptions(
+        AgentOptions agent,
+        @Nullable String customPrompt,
+        String appendSystemPrompt,
+        List<SystemPrompt.ContextFile> contextFiles) {
 
     /**
      * Checks the arguments.
@@ -28,10 +34,12 @@ public record SessionOptions(AgentOptions agent, @Nullable String customPrompt, 
      * @param agent the agent's options
      * @param customPrompt a replacement preamble, or {@code null}
      * @param appendSystemPrompt addendum text
+     * @param contextFiles project instructions
      */
     public SessionOptions {
         Objects.requireNonNull(agent, "agent");
         Objects.requireNonNull(appendSystemPrompt, "appendSystemPrompt");
+        contextFiles = List.copyOf(contextFiles);
     }
 
     /**
@@ -50,6 +58,7 @@ public record SessionOptions(AgentOptions agent, @Nullable String customPrompt, 
         private final AgentOptions.Builder agent;
         private @Nullable String customPrompt;
         private String appendSystemPrompt = "";
+        private List<SystemPrompt.ContextFile> contextFiles = List.of();
 
         private Builder(Model model) {
             this.agent = AgentOptions.builder(model).tools(CodingTools.defaults());
@@ -144,13 +153,24 @@ public record SessionOptions(AgentOptions agent, @Nullable String customPrompt, 
         }
 
         /**
+         * Sets the project instructions. Default: none; the session does not search for files itself.
+         *
+         * @param contextFiles the files, such as those found by {@link ContextFiles#load}
+         * @return this builder
+         */
+        public Builder contextFiles(List<SystemPrompt.ContextFile> contextFiles) {
+            this.contextFiles = List.copyOf(contextFiles);
+            return this;
+        }
+
+        /**
          * Builds the options.
          *
          * @return the options
          * @throws IllegalArgumentException if two tools share a name
          */
         public SessionOptions build() {
-            return new SessionOptions(agent.build(), customPrompt, appendSystemPrompt);
+            return new SessionOptions(agent.build(), customPrompt, appendSystemPrompt, contextFiles);
         }
     }
 }
