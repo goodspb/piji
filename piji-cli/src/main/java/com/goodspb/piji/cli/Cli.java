@@ -62,6 +62,7 @@ final class Cli {
      *     the {@code httpProxy} setting
      * @param builtInModels the models known without a {@code models.json}
      * @param terminals opens the terminal for interactive mode
+     * @param clipboard runs the clipboard commands of {@code /copy}
      */
     record Environment(
             Path cwd,
@@ -74,7 +75,8 @@ final class Cli {
             PrintStream err,
             Function<UnaryOperator<@Nullable String>, PijiAi> ai,
             ModelRegistry builtInModels,
-            TerminalFactory terminals) {}
+            TerminalFactory terminals,
+            Clipboard.Runner clipboard) {}
 
     /** Opens the terminal for interactive mode. */
     @FunctionalInterface
@@ -147,10 +149,17 @@ final class Cli {
         if (print && prompts.isEmpty()) {
             throw new CliArgs.UsageException("No message given");
         }
-        SessionManager sessions = SessionSelection.open(args, environment.cwd(),
-                SessionManager.defaultSessionDir(config.agentDir(), environment.cwd()));
-        var current = AgentSession.create(sessionOptions(args, config, sessions));
-        session = current;
+        if (print && args.resume()) {
+            throw new CliArgs.UsageException("--resume needs an interactive terminal; use --session <id> instead");
+        }
+        Path sessionDir = SessionManager.defaultSessionDir(config.agentDir(), environment.cwd());
+        SessionManager sessions = SessionSelection.open(args, environment.cwd(), sessionDir);
+        InteractiveMode.SessionFactory factory = manager -> {
+            var created = AgentSession.create(sessionOptions(args, config, manager));
+            session = created;
+            return created;
+        };
+        var current = factory.create(sessions);
         if (print) {
             return new PrintMode(current, args.mode(), environment.out(), environment.err())
                     .run(prompts, files.images());
@@ -158,9 +167,14 @@ final class Cli {
         try (Terminal terminal = environment.terminals().open()) {
             var options = new InteractiveMode.Options(Theme.of(terminal, environment.env()), environment.home(),
                     ModelSelection.available(config.registry(), config.hasAuth()),
-                    config.settings().defaultThinkingLevel());
-            var interactive = new InteractiveMode(current, terminal, options);
-            return interactive.run(prompts, files.images());
+                    config.settings().defaultThinkingLevel(), sessionDir,
+                    new Clipboard(System.getProperty("os.name", ""), environment.env(), environment.clipboard(),
+                            sequence -> {
+                                terminal.writer().print(sequence);
+                                terminal.flush();
+                            }));
+            var interactive = new InteractiveMode(current, factory, terminal, options);
+            return interactive.run(prompts, files.images(), args.resume());
         }
     }
 

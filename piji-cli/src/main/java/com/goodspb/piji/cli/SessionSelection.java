@@ -14,7 +14,8 @@ final class SessionSelection {
 
     /**
      * Opens the session the flags ask for, in Pi's order: {@code --no-session}, then {@code --session}, then
-     * {@code --continue}, else a new session. {@code --list-models} needs no session.
+     * {@code --continue}, else a new session. {@code --list-models} needs no session. With {@code --resume}
+     * this is a new session too, which interactive mode replaces with the one picked.
      *
      * @param args the command line
      * @param cwd the working directory
@@ -29,7 +30,7 @@ final class SessionSelection {
         if (args.session() != null) {
             return SessionManager.open(resolve(args.session(), cwd, sessionDir), cwd, sessionDir);
         }
-        if (args.continueSession()) {
+        if (args.continueSession() && !args.resume()) {
             return SessionManager.continueRecent(cwd, sessionDir);
         }
         return SessionManager.create(cwd, sessionDir);

@@ -1,12 +1,17 @@
 package com.goodspb.piji.cli;
 
 import com.goodspb.piji.agent.AgentEvent;
+import com.goodspb.piji.agent.AgentMessage;
 import com.goodspb.piji.agent.LlmMessage;
+import com.goodspb.piji.agent.ToolResult;
+import com.goodspb.piji.ai.AssistantContent;
 import com.goodspb.piji.ai.AssistantEvent;
 import com.goodspb.piji.ai.AssistantMessage;
 import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.TextContent;
+import com.goodspb.piji.ai.ThinkingContent;
 import com.goodspb.piji.ai.ToolCall;
+import com.goodspb.piji.ai.ToolResultMessage;
 import com.goodspb.piji.ai.UserMessage;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -73,6 +78,24 @@ final class EventPrinter {
 
     void accept(AgentEvent event) {
         emit(() -> handle(event));
+    }
+
+    /**
+     * Prints the messages of a session that was opened or switched to, as Pi's {@code renderInitialMessages}:
+     * user messages as if typed, then thinking, text, notices and tool calls as they looked when they ran.
+     *
+     * @param messages the session's messages, as the agent holds them
+     */
+    void replay(List<AgentMessage> messages) {
+        emit(() -> {
+            last = Block.NONE;
+            titledToolCall = null;
+            toolArgs.clear();
+            messages.forEach(this::replayMessage);
+            if (last != Block.NONE) {
+                out("");
+            }
+        });
     }
 
     /** Ctrl+O: switches tool output between collapsed and expanded, reprinting the last collapsed call. */
@@ -156,10 +179,66 @@ final class EventPrinter {
         }
         flushText();
         begin(Block.NOTICE);
+        userLines(message);
+    }
+
+    private void userLines(UserMessage message) {
         String text = message.content().stream().filter(TextContent.class::isInstance)
                 .map(c -> ((TextContent) c).text()).collect(Collectors.joining("\n"));
         text.lines().findFirst().ifPresent(first -> out(theme.bold("> ") + first));
         text.lines().skip(1).forEach(line -> out("  " + line));
+    }
+
+    private void replayMessage(AgentMessage message) {
+        switch (message) {
+            case LlmMessage(UserMessage user) -> {
+                // As a typed prompt: a blank line after the previous turn, none before the reply.
+                if (last != Block.NONE) {
+                    out("");
+                }
+                userLines(user);
+                last = Block.NONE;
+            }
+            case LlmMessage(AssistantMessage assistant) -> replayAssistant(assistant);
+            case LlmMessage(ToolResultMessage result) -> {
+                JsonNode args = toolArgs.remove(result.toolCallId());
+                var call = new ToolBlock.Call(result.toolName(),
+                        args == null ? JsonNodeFactory.instance.objectNode() : args,
+                        new ToolResult(result.content(), result.details(), result.isError()), result.isError());
+                ToolBlock.Rendered rendered = tools.render(call, expandTools);
+                begin(Block.TOOL);
+                rendered.lines().forEach(this::out);
+                if (rendered.collapsed()) {
+                    lastCollapsedTool = call;
+                }
+            }
+            default -> { }
+        }
+    }
+
+    private void replayAssistant(AssistantMessage message) {
+        markdown.reset();
+        blankLines = 0;
+        for (AssistantContent content : message.content()) {
+            switch (content) {
+                case ThinkingContent thinking when !thinking.thinking().isBlank() -> {
+                    begin(Block.THINKING);
+                    if (hideThinking) {
+                        out(theme.thinking(HIDDEN_THINKING));
+                        lastHiddenThinking = thinking.thinking();
+                    } else {
+                        thinking.thinking().strip().lines().forEach(this::thinkingLine);
+                    }
+                }
+                case TextContent text -> {
+                    text.text().lines().forEach(this::textLine);
+                    flushText();
+                }
+                case ToolCall call -> toolArgs.put(call.id(), call.arguments());
+                default -> { }
+            }
+        }
+        assistantEnd(message);
     }
 
     private void assistantUpdate(AssistantEvent update) {

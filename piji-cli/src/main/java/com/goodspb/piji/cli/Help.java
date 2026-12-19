@@ -1,0 +1,88 @@
+package com.goodspb.piji.cli;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * The commands and keys of interactive mode, for {@code /help} and Tab completion. Pi has no {@code /help}:
+ * its editor lists the commands while typing {@code /} and {@code /hotkeys} lists the keys; piji prints both.
+ * The descriptions are Pi's.
+ */
+final class Help {
+
+    /**
+     * A command.
+     *
+     * @param name the command, with its slash
+     * @param argument what it takes, empty for nothing
+     * @param description what it does
+     */
+    record Command(String name, String argument, String description) {}
+
+    /** The commands, in Pi's order where Pi has them. */
+    static final List<Command> COMMANDS = List.of(
+            new Command("/model", "[provider/model]", "Select model; lists the models without an argument"),
+            new Command("/tree", "[id]", "Navigate session tree (switch branches)"),
+            new Command("/thinking", "[level]", "Set thinking level"),
+            new Command("/copy", "", "Copy last agent message to clipboard"),
+            new Command("/session", "", "Show session info and stats"),
+            new Command("/fork", "[number]", "Create a new fork from a previous user message"),
+            new Command("/new", "", "Start a new session"),
+            new Command("/resume", "[number|id]", "Resume another session"),
+            new Command("/help", "", "Show commands and keyboard shortcuts"),
+            new Command("/quit", "", "Quit piji"));
+
+    /** The keys and what they do, Pi's defaults. */
+    private static final List<String[]> KEYS = List.of(
+            new String[] {"Enter", "Send, or steer the run in progress"},
+            new String[] {"Alt+Enter", "Queue a follow-up message"},
+            new String[] {"Alt+Up", "Restore queued messages to the editor"},
+            new String[] {"Esc", "Abort the run and restore queued messages"},
+            new String[] {"Ctrl+C", "Clear the editor; twice to exit"},
+            new String[] {"Ctrl+D", "Exit when the editor is empty"},
+            new String[] {"Shift+Tab", "Cycle thinking level"},
+            new String[] {"Ctrl+P", "Cycle models"},
+            new String[] {"Ctrl+L", "Select model"},
+            new String[] {"Ctrl+O", "Toggle tool output"},
+            new String[] {"Ctrl+T", "Toggle thinking"},
+            new String[] {"Tab", "Complete commands and model names"});
+
+    private Help() {}
+
+    /**
+     * Returns the command names, for Tab completion; {@code /exit} is completed too.
+     *
+     * @return the names
+     */
+    static List<String> names() {
+        var names = new ArrayList<String>();
+        COMMANDS.forEach(command -> names.add(command.name()));
+        names.add("/exit");
+        return names;
+    }
+
+    /**
+     * Renders the help.
+     *
+     * @param theme the styles
+     * @return the lines
+     */
+    static List<String> lines(Theme theme) {
+        var lines = new ArrayList<String>();
+        lines.add(theme.bold("Commands"));
+        for (Command command : COMMANDS) {
+            String usage = command.argument().isEmpty() ? command.name() : command.name() + " " + command.argument();
+            lines.add("  " + theme.accent(pad(usage, 24)) + theme.muted(command.description()));
+        }
+        lines.add("");
+        lines.add(theme.bold("Keys"));
+        for (String[] key : KEYS) {
+            lines.add("  " + theme.accent(pad(key[0], 12)) + theme.muted(key[1]));
+        }
+        return lines;
+    }
+
+    private static String pad(String text, int width) {
+        return text.length() >= width ? text + " " : text + " ".repeat(width - text.length());
+    }
+}

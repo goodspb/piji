@@ -3,6 +3,11 @@ package com.goodspb.piji.cli;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.goodspb.piji.agent.AgentEvent;
+import com.goodspb.piji.ai.ToolResultMessage;
+import com.goodspb.piji.ai.ToolCall;
+import com.goodspb.piji.ai.TextContent;
+import com.goodspb.piji.ai.SystemMessage;
+import com.goodspb.piji.agent.AgentMessage;
 import com.goodspb.piji.agent.LlmMessage;
 import com.goodspb.piji.agent.ToolResult;
 import com.goodspb.piji.ai.Api;
@@ -129,5 +134,26 @@ class EventPrinterTest {
 
         assertThat(lines).containsExactly("partial", "", "Operation aborted", "", "Error: boom", "",
                 "Response was truncated before completion.");
+    }
+
+    @Test
+    void replayPrintsASessionsMessagesAsTheyLookedWhenTheyRan() {
+        var args = JSON.createObjectNode().put("command", "ls");
+        var call = new ToolCall("c1", "bash", args, null);
+        List<AgentMessage> messages = List.of(
+                AgentMessage.of(SystemMessage.of("system")),
+                AgentMessage.of(new UserMessage(List.of(new TextContent("list\nfiles")), Instant.EPOCH)),
+                AgentMessage.of(message(StopReason.TOOL_USE, null,
+                        List.of(new ThinkingContent("look", null, false), call))),
+                AgentMessage.of(new ToolResultMessage("c1", "bash", List.of(new TextContent("a.txt")), null, false,
+                        Instant.EPOCH)),
+                AgentMessage.of(message(StopReason.STOP, null, List.of(new TextContent("One **file**.")))),
+                AgentMessage.of(new UserMessage(List.of(new TextContent("again")), Instant.EPOCH)),
+                AgentMessage.of(message(StopReason.ERROR, "boom", List.of())));
+
+        printer.replay(messages);
+
+        assertThat(lines).containsExactly("> list", "  files", "look", "", "● bash  ls", "  a.txt", "",
+                "One file.", "", "> again", "Error: boom", "");
     }
 }

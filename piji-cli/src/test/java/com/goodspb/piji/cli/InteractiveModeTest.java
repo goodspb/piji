@@ -60,6 +60,7 @@ class InteractiveModeTest {
     private final ByteArrayOutputStream out = new ByteArrayOutputStream();
     private final ByteArrayOutputStream err = new ByteArrayOutputStream();
     private final Keyboard keyboard = new Keyboard();
+    private final List<String> copied = new CopyOnWriteArrayList<>();
 
     private CompletableFuture<Integer> start(String... args) {
         var environment = new Cli.Environment(
@@ -74,7 +75,11 @@ class InteractiveModeTest {
                 lookup -> PijiAi.builder().provider(faux).build(),
                 ModelRegistry.empty().withModels(List.of(FauxProvider.SCRIPTED, FauxProvider.ECHO)),
                 () -> TerminalBuilder.builder().system(false).type(Terminal.TYPE_DUMB).attributes(attributes())
-                        .streams(keyboard, out).build());
+                        .streams(keyboard, out).build(),
+                (command, input) -> {
+                    copied.add(input);
+                    return true;
+                });
         return CompletableFuture.supplyAsync(() -> new Cli(environment).run(args));
     }
 
@@ -261,6 +266,128 @@ class InteractiveModeTest {
         assertThat(code.get()).isZero();
         assertThat(output()).contains("echo • high");
         assertThat(faux.callCount()).isEqualTo(1);
+    }
+
+    @Test
+    void forkStartsBeforeAMessageWithItInTheEditorAndCopyTakesTheLastReply() throws Exception {
+        CompletableFuture<Integer> code = start("--model", "faux/echo", "--no-session", "one", "two");
+        await(() -> statusCount() == 2);
+        keyboard.type("/copy\n");
+        await(() -> copied.size() == 1);
+        keyboard.type("/fork\n");
+        await(() -> output().contains("Type /fork <number>"));
+        assertThat(output()).contains("  1. one\n", "  2. two\n");
+
+        keyboard.type("/fork 2\n");
+        await(() -> output().contains("Forked to new session"));
+        // The history is printed again with its status line, then Enter sends the message put back in the editor.
+        assertThat(statusCount()).isEqualTo(3);
+        keyboard.type("\n");
+        await(() -> statusCount() == 4);
+        keyboard.type("/tree\n");
+        await(() -> output().contains("Type /tree <id>"));
+        keyboard.type("/quit\n");
+
+        assertThat(code.get()).isZero();
+        assertThat(copied).containsExactly("two");
+        String output = output();
+        // The switch names the session and prints the history before the selected message.
+        String afterFork = output.substring(output.lastIndexOf("Type /fork"));
+        assertThat(afterFork).containsPattern("session \\(not saved\\)\n> one\none\n\n.*\n.*\n"
+                + "Forked to new session\n> two\ntwo\n");
+        String tree = output.substring(output.lastIndexOf("Forked to new session"));
+        assertThat(tree).containsPattern("• \\w{8} user: one\n• \\w{8} assistant: one\n• \\w{8} user: two\n"
+                + "• \\w{8} assistant: two ← current\n");
+    }
+
+    @Test
+    void treeContinuesFromAnEarlierMessageOnANewBranch() throws Exception {
+        CompletableFuture<Integer> code = start("--model", "faux/echo", "one", "two");
+        await(() -> statusCount() == 2);
+        keyboard.type("/tree\n");
+        await(() -> output().contains("Type /tree <id>"));
+        Matcher two = Pattern.compile("(\\w{8}) user: two").matcher(output());
+        assertThat(two.find()).isTrue();
+
+        keyboard.type("/tree " + two.group(1).substring(0, 6) + "\n");
+        await(() -> output().contains("Navigated to selected point"));
+        assertThat(statusCount()).isEqualTo(3);
+        // The selected message is back in the editor; sending it again starts a second branch.
+        keyboard.type("\n");
+        await(() -> statusCount() == 4);
+        keyboard.type("/tree\n");
+        await(() -> output().split("Type /tree <id>", -1).length == 3);
+        keyboard.type("/tree nothing\n/copy\n/quit\n");
+
+        assertThat(code.get()).isZero();
+        String tree = output().substring(output().lastIndexOf("Navigated to selected point"));
+        assertThat(tree).startsWith("Navigated to selected point\n> two\ntwo\n");
+        assertThat(tree).containsPattern("\n• \\w{8} user: one\n• \\w{8} assistant: one\n"
+                + "├─   \\w{8} user: two\n│    \\w{8} assistant: two\n"
+                + "└─ • \\w{8} user: two\n   • \\w{8} assistant: two ← current\n");
+        assertThat(tree).contains("No entry matches 'nothing'");
+        assertThat(copied).containsExactly("two");
+    }
+
+    @Test
+    void resumeAtStartupPicksASessionAndShowsItsHistory() throws Exception {
+        CompletableFuture<Integer> first = start("--model", "faux/echo", "hello");
+        await(() -> statusCount() == 1);
+        keyboard.type("/quit\n");
+        assertThat(first.get()).isZero();
+        out.reset();
+
+        CompletableFuture<Integer> code = start("--model", "faux/echo", "-r");
+        await(() -> output().contains("Type /resume <number|id> to switch."));
+        assertThat(output()).containsPattern("  1\\. just now · \\d+ messages? · hello\n");
+        keyboard.type("1\n");
+        await(() -> output().contains("Resumed session"));
+        keyboard.type("/resume 1\n/resume 7\n/quit\n");
+
+        assertThat(code.get()).isZero();
+        assertThat(output()).contains("> hello\nhello\n", "Already in this session",
+                "No session 7; type /resume to list them");
+    }
+
+    @Test
+    void resumeWithoutSessionsExitsAndCopyNeedsAReply() throws Exception {
+        assertThat(start("--model", "faux/echo", "-r").get()).isZero();
+        assertThat(output()).contains("No sessions found", "No session selected");
+        out.reset();
+
+        CompletableFuture<Integer> code = start("--model", "faux/echo", "--no-session");
+        keyboard.type("/copy\n/fork\n/quit\n");
+
+        assertThat(code.get()).isZero();
+        assertThat(output()).contains("No agent messages to copy yet.", "No messages to fork from");
+        assertThat(copied).isEmpty();
+    }
+
+    @Test
+    void thinkingSessionNewAndHelpCommands() throws Exception {
+        CompletableFuture<Integer> code = start("--model", "faux/faux-1", "hello");
+        reply("hi there");
+        await(() -> statusCount() == 1);
+        keyboard.type("/thinking\n/thinking HIGH\n/thinking max\n/session\n/help\n");
+        await(() -> output().contains("Show commands and keyboard shortcuts"));
+        keyboard.type("/new\n");
+        await(() -> output().contains("New session started"));
+        keyboard.type("/session\n/quit\n");
+
+        assertThat(code.get()).isZero();
+        String output = output();
+        assertThat(output).contains("  off\n  minimal\n  low\n→ medium\n  high\nType /thinking <level> to set it.\n",
+                "Thinking level: high\n",
+                "Unknown thinking level \"max\". Available levels: off, minimal, low, medium, high.\n");
+        assertThat(output).containsPattern("Session Info\n\nFile: .*\\.jsonl\nID: \\S+\n\nMessages\nTotal: 2\n"
+                + "User: 1\nAssistant: 1\nTools: 0 calls, 0 results\n");
+        assertThat(output).containsPattern("Commands\n  /model \\[provider/model] +Select model");
+        assertThat(output).contains("  Ctrl+O      Toggle tool output\n");
+        // The new session has no messages, and its file differs from the first one.
+        String afterNew = output.substring(output.indexOf("New session started"));
+        assertThat(afterNew).contains("Total: 0\n");
+        assertThat(output.split("File: ")[1].lines().findFirst())
+                .isNotEqualTo(afterNew.split("File: ")[1].lines().findFirst());
     }
 
     /** Keys typed by the test; reads block until there are some, and {@link #close()} ends the input. */

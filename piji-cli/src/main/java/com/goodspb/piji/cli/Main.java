@@ -37,7 +37,8 @@ public final class Main {
                 err,
                 env -> PijiAi.builder().environment(env).builtIns(PijiAi.httpClient(env)).build(),
                 ModelRegistry.builtIn(),
-                () -> TerminalBuilder.builder().system(true).build()));
+                () -> TerminalBuilder.builder().system(true).build(),
+                Clipboard::runProcess));
 
         var finished = new AtomicBoolean();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {

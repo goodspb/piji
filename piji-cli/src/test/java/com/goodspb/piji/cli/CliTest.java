@@ -80,7 +80,8 @@ class CliTest {
                 ModelRegistry.empty().withModels(List.of(FauxProvider.SCRIPTED, FauxProvider.ECHO)),
                 // A dumb terminal on the same streams stands in for the user's terminal.
                 () -> TerminalBuilder.builder().system(false).type(Terminal.TYPE_DUMB).attributes(noEcho())
-                        .streams(new ByteArrayInputStream(stdin.getBytes(StandardCharsets.UTF_8)), out).build());
+                        .streams(new ByteArrayInputStream(stdin.getBytes(StandardCharsets.UTF_8)), out).build(),
+                (command, input) -> false);
         return new Cli(environment).run(args);
     }
 
@@ -247,6 +248,9 @@ class CliTest {
 
         assertThat(run("-p", "--model", "faux/faux-1")).isEqualTo(1);
         assertThat(err()).contains("No message given");
+
+        assertThat(run("-p", "-r", "--model", "faux/faux-1", "hi")).isEqualTo(1);
+        assertThat(err()).contains("--resume needs an interactive terminal");
     }
 
     @Test

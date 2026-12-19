@@ -8,8 +8,11 @@ import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.ai.UserMessage;
+import com.goodspb.piji.agent.Subscription;
 import com.goodspb.piji.coding.AgentSession;
+import com.goodspb.piji.coding.session.SessionManager;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -37,8 +40,11 @@ import org.jspecify.annotations.Nullable;
  * editor and twice within half a second exits, as do Ctrl+D on an empty editor and {@code /quit}; Shift+Tab
  * cycles the thinking level; Ctrl+P cycles the model and Ctrl+L starts {@code /model}; Ctrl+O and Ctrl+T toggle
  * tool output and thinking. After each run two status lines show the totals, as Pi's footer does.
+ *
+ * <p>{@code /resume}, {@code /fork}, {@code /tree} and {@code /copy} are {@link SessionCommands}; switching to
+ * another session prints its history, as Pi re-renders the chat, and so does starting with one.
  */
-final class InteractiveMode {
+final class InteractiveMode implements SessionCommands.Host {
 
     /**
      * What interactive mode needs besides the session and terminal.
@@ -47,8 +53,25 @@ final class InteractiveMode {
      * @param home the user's home directory, shown as {@code ~}
      * @param models the models whose provider has credentials, for switching
      * @param defaultThinking the settings' default thinking level, applied when the model changes
+     * @param sessionDir the working directory's session directory, for {@code /resume}
+     * @param clipboard where {@code /copy} copies to
      */
-    record Options(Theme theme, Path home, List<Model> models, @Nullable ThinkingLevel defaultThinking) {}
+    record Options(Theme theme, Path home, List<Model> models, @Nullable ThinkingLevel defaultThinking,
+            Path sessionDir, Clipboard clipboard) {}
+
+    /** Creates the session for another session manager, with the options of the command line, as Pi does. */
+    @FunctionalInterface
+    interface SessionFactory {
+        /**
+         * Creates a session.
+         *
+         * @param sessions the session manager
+         * @return the session
+         * @throws CliArgs.UsageException if a command-line option no longer applies
+         * @throws ModelSelection.SelectionException if no model can be selected
+         */
+        AgentSession create(SessionManager sessions) throws CliArgs.UsageException, ModelSelection.SelectionException;
+    }
 
     private static final String PROMPT = "> ";
     private static final String MODEL_COMMAND = "/model";
@@ -56,10 +79,16 @@ final class InteractiveMode {
     /** How long a lone Esc waits for the rest of a key sequence; JLine's default is a full second. */
     private static final long ESCAPE_TIMEOUT_MILLIS = 100;
 
-    private final AgentSession session;
+    private final SessionFactory factory;
     private final Terminal terminal;
     private final Options options;
-    private final ModelSwitcher models;
+    private final SessionCommands commands;
+    /** The session and its model switcher; replaced by the session commands on the reader's thread. */
+    private volatile AgentSession session;
+    private volatile ModelSwitcher models;
+    private Subscription subscription = () -> { };
+    /** Text for the editor at the next prompt. */
+    private String draft = "";
     private final LineReader reader;
     private final EventPrinter printer;
     private final StatusLine status;
@@ -68,14 +97,17 @@ final class InteractiveMode {
     private volatile CompletableFuture<Void> run = CompletableFuture.completedFuture(null);
     private long lastInterrupt;
 
-    InteractiveMode(AgentSession session, Terminal terminal, Options options) {
+    InteractiveMode(AgentSession session, SessionFactory factory, Terminal terminal, Options options) {
         this.session = session;
+        this.factory = factory;
         this.terminal = terminal;
         this.options = options;
         this.models = new ModelSwitcher(session, options.models(), options.defaultThinking());
         this.reader = LineReaderBuilder.builder().terminal(terminal).appName("piji")
                 .completer((lineReader, line, candidates) -> {
-                    if (line.wordIndex() == 1 && line.words().getFirst().equals(MODEL_COMMAND)) {
+                    if (line.wordIndex() == 0 && line.word().startsWith("/")) {
+                        Help.names().forEach(command -> candidates.add(new Candidate(command)));
+                    } else if (line.wordIndex() == 1 && line.words().getFirst().equals(MODEL_COMMAND)) {
                         models.names().forEach(name -> candidates.add(new Candidate(name)));
                     }
                 })
@@ -83,6 +115,8 @@ final class InteractiveMode {
                 .build();
         this.printer = new EventPrinter(options.theme(), this::width, reader::printAbove);
         this.status = new StatusLine(options.theme());
+        this.commands = new SessionCommands(this, options.theme(), options.sessionDir(), options.clipboard(),
+                Instant::now);
         bindKeys();
     }
 
@@ -91,12 +125,20 @@ final class InteractiveMode {
      *
      * @param prompts the prompts from the command line, sent one after another before any typed prompt
      * @param images attached to the first prompt
+     * @param resume whether to pick a session first, for {@code --resume}
      * @return the exit code
      */
-    int run(List<String> prompts, List<ImageContent> images) {
+    int run(List<String> prompts, List<ImageContent> images, boolean resume) {
         printHeader();
-        var subscription = session.subscribe(printer::accept);
+        subscription = session.subscribe(printer::accept);
         try {
+            if (resume && !pickSession()) {
+                notice("No session selected");
+                return Cli.EXIT_OK;
+            }
+            if (!resume) {
+                showHistory();
+            }
             synchronized (runLock) {
                 start(prompts, images, true);
             }
@@ -107,11 +149,34 @@ final class InteractiveMode {
         }
     }
 
+    /** Pi's session picker for {@code --resume}: the list, then a number or id; nothing typed cancels. */
+    private boolean pickSession() {
+        while (commands.listSessions()) {
+            String answer;
+            try {
+                answer = reader.readLine("Resume session: ").strip();
+            } catch (UserInterruptException | EndOfFileException e) {
+                return false;
+            }
+            if (answer.isEmpty()) {
+                return false;
+            }
+            AgentSession before = session;
+            commands.resume(answer);
+            if (session != before) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private int loop() {
         while (true) {
             String line;
             try {
-                line = reader.readLine(PROMPT);
+                String text = draft;
+                draft = "";
+                line = reader.readLine(PROMPT, null, text);
             } catch (UserInterruptException e) {
                 // Ctrl+C clears the editor; a second one soon after exits, as Pi's handleCtrlC.
                 long now = System.nanoTime();
@@ -130,12 +195,28 @@ final class InteractiveMode {
             if (text.equals("/quit") || text.equals("/exit")) {
                 return exit();
             }
-            if (text.equals(MODEL_COMMAND) || text.startsWith(MODEL_COMMAND + " ")) {
-                models.select(text.substring(MODEL_COMMAND.length())).forEach(this::notice);
-                continue;
+            try {
+                if (!command(text)) {
+                    submit(text);
+                }
+            } catch (RuntimeException e) {
+                // As Pi's showError: a failed command is reported and the editor stays usable.
+                reader.printAbove(options.theme().error("Error: " + e.getMessage()));
             }
-            submit(text);
         }
+    }
+
+    /** Runs a slash command other than quitting; returns whether the text was one. */
+    private boolean command(String text) {
+        if (text.equals(MODEL_COMMAND) || text.startsWith(MODEL_COMMAND + " ")) {
+            models.select(text.substring(MODEL_COMMAND.length())).forEach(this::notice);
+            return true;
+        }
+        if (text.equals("/help")) {
+            Help.lines(options.theme()).forEach(reader::printAbove);
+            return true;
+        }
+        return commands.handle(text);
     }
 
     /** A typed prompt: starts a run, or steers the one in progress if Enter's binding did not already. */
@@ -293,6 +374,72 @@ final class InteractiveMode {
         reader.getBuffer().write(MODEL_COMMAND + " ");
     }
 
+    @Override
+    public AgentSession session() {
+        return session;
+    }
+
+    @Override
+    public void stopRun() {
+        if (!running()) {
+            return;
+        }
+        restoreQueue(true);
+        String queued = reader.getBuffer().toString();
+        reader.getBuffer().clear();
+        session.waitForIdle();
+        run.handle((done, error) -> null).join();
+        draft(queued);
+    }
+
+    @Override
+    public boolean switchTo(SessionManager sessions) {
+        stopRun();
+        AgentSession next;
+        try {
+            next = factory.create(sessions);
+        } catch (CliArgs.UsageException | ModelSelection.SelectionException | RuntimeException e) {
+            notice(options.theme().error("Error: " + e.getMessage()));
+            return false;
+        }
+        subscription.close();
+        session = next;
+        models = new ModelSwitcher(next, options.models(), options.defaultThinking());
+        subscription = next.subscribe(printer::accept);
+        Path file = next.sessionManager().sessionFile();
+        reader.printAbove("");
+        notice("session " + (file == null ? "(not saved)" : file));
+        showHistory();
+        return true;
+    }
+
+    @Override
+    public void showHistory() {
+        List<AgentMessage> messages = session.state().messages();
+        boolean conversation = messages.stream().anyMatch(m -> m instanceof LlmMessage(UserMessage u));
+        if (conversation) {
+            printer.replay(messages);
+            printStatus();
+        }
+    }
+
+    @Override
+    public void draft(String text) {
+        if (draft.isBlank() && !text.isBlank()) {
+            draft = text;
+        }
+    }
+
+    @Override
+    public void print(String line) {
+        reader.printAbove(line);
+    }
+
+    @Override
+    public int width() {
+        return terminal.getSize().getColumns();
+    }
+
     private void printStatus() {
         Path cwd = Path.of(session.sessionManager().cwd());
         var snapshot = new StatusLine.Snapshot(cwd, options.home(), GitBranch.of(cwd).orElse(null),
@@ -313,16 +460,12 @@ final class InteractiveMode {
         // Two lines of keys that fit 80 columns.
         reader.printAbove(theme.muted(
                 "Esc abort · Enter steer · Alt+Enter follow-up · Alt+Up unqueue · Ctrl+C×2 exit"));
-        reader.printAbove(theme.muted("Shift+Tab thinking · Ctrl+P/Ctrl+L model · Ctrl+O tools · Ctrl+T thinking"));
+        reader.printAbove(theme.muted("Shift+Tab thinking · Ctrl+P/L model · Ctrl+O tools · Ctrl+T thinking · /help"));
         reader.printAbove("");
     }
 
     private void notice(String line) {
         reader.printAbove(options.theme().muted(line));
-    }
-
-    private int width() {
-        return terminal.getSize().getColumns();
     }
 
     private static String text(AgentMessage message) {

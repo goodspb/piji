@@ -8,8 +8,10 @@ import com.goodspb.piji.agent.AgentTool;
 import com.goodspb.piji.agent.LlmMessage;
 import com.goodspb.piji.agent.QueuedMessages;
 import com.goodspb.piji.agent.Subscription;
+import com.goodspb.piji.ai.AssistantMessage;
 import com.goodspb.piji.ai.ImageContent;
 import com.goodspb.piji.ai.Model;
+import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.SystemMessage;
 import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.ai.ThinkingLevel;
@@ -28,6 +30,7 @@ import java.util.Optional;
 import java.util.SequencedMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -235,6 +238,102 @@ public final class AgentSession {
     }
 
     /**
+     * A user message the conversation can be forked before.
+     *
+     * @param entryId the message's session entry
+     * @param text the message text
+     */
+    public record ForkMessage(String entryId, String text) {}
+
+    /**
+     * Where {@link #navigateTree} left the session.
+     *
+     * @param moved whether the leaf moved; {@code false} when the entry already was the leaf and stays it
+     * @param editorText the text of a selected user or custom message, for the editor; otherwise {@code null}
+     */
+    public record TreeNavigation(boolean moved, @Nullable String editorText) {}
+
+    /**
+     * Returns every user message with text in the session, on any branch, in file order, as Pi's
+     * {@code getUserMessagesForForking}.
+     *
+     * @return the messages
+     */
+    public List<ForkMessage> userMessagesForForking() {
+        var result = new ArrayList<ForkMessage>();
+        for (SessionEntry entry : sessions.entries()) {
+            if (entry instanceof SessionEntry.MessageEntry(var id, var parent, var time,
+                    LlmMessage(UserMessage user))) {
+                String text = text(user.content());
+                if (!text.isEmpty()) {
+                    result.add(new ForkMessage(id, text));
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Moves the conversation to another point of the session tree, as Pi's {@code navigateTree} without a
+     * branch summary: a user or custom message moves the leaf to its parent and returns its text for the
+     * editor, any other entry becomes the leaf. The agent then continues from the new branch.
+     *
+     * @param entryId the selected entry
+     * @return where the session is now
+     * @throws IllegalStateException if a run is active
+     * @throws IllegalArgumentException if there is no such entry
+     */
+    public TreeNavigation navigateTree(String entryId) {
+        if (agent.state().isStreaming()) {
+            throw new IllegalStateException(
+                    "Wait for the current response to finish before navigating the session tree.");
+        }
+        SessionEntry target = sessions.entry(entryId)
+                .orElseThrow(() -> new IllegalArgumentException("Entry " + entryId + " not found"));
+        String newLeafId = target.id();
+        String editorText = null;
+        if (target instanceof SessionEntry.MessageEntry(var id, var parent, var time, LlmMessage(UserMessage user))) {
+            newLeafId = parent;
+            editorText = text(user.content());
+        } else if (target instanceof SessionEntry.CustomMessageEntry custom) {
+            newLeafId = custom.parentId();
+            editorText = text(custom.content());
+        }
+        if (target.id().equals(sessions.leafId()) && target.id().equals(newLeafId)) {
+            return new TreeNavigation(false, null);
+        }
+        if (newLeafId == null) {
+            sessions.resetLeaf();
+        } else {
+            sessions.branch(newLeafId);
+        }
+        agent.replaceMessages(sessions.buildContext().messages());
+        return new TreeNavigation(true, editorText);
+    }
+
+    /**
+     * Returns the text of the last assistant reply, as Pi's {@code getLastAssistantText}: replies without text
+     * that did not end normally (aborted, failed or only calling tools) are skipped.
+     *
+     * @return the trimmed text, if there is a reply with text
+     */
+    public Optional<String> lastAssistantText() {
+        List<AgentMessage> messages = agent.state().messages();
+        for (AgentMessage message : messages.reversed()) {
+            if (!(message instanceof LlmMessage(AssistantMessage assistant))) {
+                continue;
+            }
+            String text = assistant.content().stream().filter(TextContent.class::isInstance)
+                    .map(c -> ((TextContent) c).text()).collect(Collectors.joining());
+            if (assistant.stopReason() != StopReason.STOP && text.isBlank()) {
+                continue;
+            }
+            return text.isBlank() ? Optional.empty() : Optional.of(text.strip());
+        }
+        return Optional.empty();
+    }
+
+    /**
      * Returns a snapshot of the session's state.
      *
      * @return the agent's current state
@@ -283,6 +382,11 @@ public final class AgentSession {
                 default -> { }
             }
         }
+    }
+
+    private static String text(List<UserContent> content) {
+        return content.stream().filter(TextContent.class::isInstance)
+                .map(c -> ((TextContent) c).text()).collect(Collectors.joining("\n"));
     }
 
     /** A system message with the sections that changed since the transcript's prompt, if any. */

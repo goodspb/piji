@@ -184,8 +184,19 @@ public final class SessionManager {
      * @return the new session file, or {@code null} for an in-memory session
      */
     public synchronized @Nullable Path newSession() {
+        return newSession(null);
+    }
+
+    /**
+     * Starts over with a new, empty session in the same directory whose header names a parent session, as
+     * Pi's {@code newSession({parentSession})} does when forking before the first message.
+     *
+     * @param parentSession the parent session file, or {@code null} for none
+     * @return the new session file, or {@code null} for an in-memory session
+     */
+    public synchronized @Nullable Path newSession(@Nullable String parentSession) {
         Instant now = now();
-        header = newHeader(now, null);
+        header = newHeader(now, parentSession);
         entries.clear();
         rebuildIndex();
         flushed = false;

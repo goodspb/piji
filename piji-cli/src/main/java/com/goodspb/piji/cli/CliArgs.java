@@ -25,6 +25,7 @@ import picocli.CommandLine.ParseResult;
  * @param apiKey the API key for the model's provider, or {@code null}
  * @param noContextFiles whether to skip loading {@code AGENTS.md} and {@code CLAUDE.md} files
  * @param continueSession whether to continue the most recent session of the working directory
+ * @param resume whether to pick a session to resume when interactive mode starts
  * @param session a session file path, or a session id or id prefix, to open; or {@code null}
  * @param noSession whether to keep the session in memory only
  * @param listModels the search for {@code --list-models}: empty to list all, {@code null} if not given
@@ -45,6 +46,7 @@ record CliArgs(
         @Nullable String apiKey,
         boolean noContextFiles,
         boolean continueSession,
+        boolean resume,
         @Nullable String session,
         boolean noSession,
         @Nullable String listModels,
@@ -97,6 +99,7 @@ record CliArgs(
         spec.addOption(option("--api-key", "<key>", "API key for the model's provider"));
         spec.addOption(flag("Disable AGENTS.md and CLAUDE.md discovery and loading", "-nc", "--no-context-files"));
         spec.addOption(flag("Continue the most recent session for the current directory", "-c", "--continue"));
+        spec.addOption(flag("Pick a session to resume", "-r", "--resume"));
         spec.addOption(option("--session", "<path|id>", "Use a specific session file, or a session id or prefix"));
         spec.addOption(flag("Don't save the session (ephemeral)", "--no-session"));
         spec.addOption(OptionSpec.builder("--list-models").paramLabel("[search]").arity("0..1").fallbackValue("")
@@ -151,6 +154,7 @@ record CliArgs(
                 result.matchedOptionValue("--api-key", null),
                 result.hasMatchedOption("--no-context-files"),
                 result.hasMatchedOption("--continue"),
+                result.hasMatchedOption("--resume"),
                 result.matchedOptionValue("--session", null),
                 result.hasMatchedOption("--no-session"),
                 result.hasMatchedOption("--list-models") ? result.matchedOptionValue("--list-models", "") : null,

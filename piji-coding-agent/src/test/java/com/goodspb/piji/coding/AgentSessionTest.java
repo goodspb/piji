@@ -1,6 +1,7 @@
 package com.goodspb.piji.coding;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.goodspb.piji.agent.AgentMessage;
 import com.goodspb.piji.agent.QueuedMessages;
@@ -223,6 +224,70 @@ class AgentSessionTest {
         assertThat(dropped.steering()).hasSize(1);
         assertThat(dropped.followUps()).hasSize(1);
         assertThat(session.clearQueue().isEmpty()).isTrue();
+    }
+
+    @Test
+    void navigatingToAUserMessageMovesBeforeItAndReturnsItsText() {
+        enqueue(FauxProvider.text("one"));
+        enqueue(FauxProvider.text("two"));
+        enqueue(FauxProvider.text("three"));
+        var session = session();
+        session.prompt("first").join();
+        session.prompt("second").join();
+        var forks = session.userMessagesForForking();
+        assertThat(forks).extracting(AgentSession.ForkMessage::text).containsExactly("first", "second");
+
+        var navigation = session.navigateTree(forks.get(1).entryId());
+
+        assertThat(navigation).isEqualTo(new AgentSession.TreeNavigation(true, "second"));
+        assertThat(texts(session.state().messages())).containsExactly("first", "one");
+        assertThat(session.lastAssistantText()).contains("one");
+        // The next prompt continues the new branch; the old one stays in the session.
+        session.prompt("again").join();
+        assertThat(texts(session.state().messages())).containsExactly("first", "one", "again", "three");
+        assertThat(session.userMessagesForForking()).extracting(AgentSession.ForkMessage::text)
+                .containsExactly("first", "second", "again");
+    }
+
+    @Test
+    void navigatingToTheLeafIsANoOpAndToAnotherEntryMakesItTheLeaf() {
+        enqueue(FauxProvider.text("one"));
+        enqueue(FauxProvider.text("two"));
+        var session = session();
+        session.prompt("first").join();
+        String firstReply = session.sessionManager().leafId();
+        session.prompt("second").join();
+        String leaf = session.sessionManager().leafId();
+
+        assertThat(session.navigateTree(leaf)).isEqualTo(new AgentSession.TreeNavigation(false, null));
+        assertThat(session.navigateTree(firstReply)).isEqualTo(new AgentSession.TreeNavigation(true, null));
+        assertThat(session.sessionManager().leafId()).isEqualTo(firstReply);
+        assertThat(texts(session.state().messages())).containsExactly("first", "one");
+        assertThatThrownBy(() -> session.navigateTree("missing")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void lastAssistantTextSkipsRepliesThatEndedWithoutText() {
+        enqueue(FauxProvider.text("answer"));
+        var session = session();
+        assertThat(session.lastAssistantText()).isEmpty();
+        session.prompt("question").join();
+        enqueue(FauxProvider.reply(StopReason.ERROR));
+        session.prompt("again").join();
+
+        assertThat(session.lastAssistantText()).contains("answer");
+    }
+
+    private static List<String> texts(List<AgentMessage> messages) {
+        return AgentMessage.llmMessages(messages).stream()
+                .flatMap(message -> switch (message) {
+                    case UserMessage user -> user.content().stream();
+                    case AssistantMessage assistant -> assistant.content().stream();
+                    default -> java.util.stream.Stream.empty();
+                })
+                .filter(TextContent.class::isInstance)
+                .map(c -> ((TextContent) c).text())
+                .toList();
     }
 
     @Test
