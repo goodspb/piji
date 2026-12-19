@@ -10,6 +10,7 @@ import java.lang.ProcessBuilder.Redirect;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.jline.terminal.TerminalBuilder;
 
 /** The {@code piji} entry point. */
 public final class Main {
@@ -35,7 +36,8 @@ public final class Main {
                 out,
                 err,
                 env -> PijiAi.builder().environment(env).builtIns(PijiAi.httpClient(env)).build(),
-                ModelRegistry.builtIn()));
+                ModelRegistry.builtIn(),
+                () -> TerminalBuilder.builder().system(true).build()));
 
         var finished = new AtomicBoolean();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {

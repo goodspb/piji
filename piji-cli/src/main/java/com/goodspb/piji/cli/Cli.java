@@ -30,6 +30,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
+import org.jline.terminal.Terminal;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -60,6 +61,7 @@ final class Cli {
      * @param ai creates the client that sends requests from the environment lookup it should use, which adds
      *     the {@code httpProxy} setting
      * @param builtInModels the models known without a {@code models.json}
+     * @param terminals opens the terminal for interactive mode
      */
     record Environment(
             Path cwd,
@@ -71,7 +73,20 @@ final class Cli {
             PrintStream out,
             PrintStream err,
             Function<UnaryOperator<@Nullable String>, PijiAi> ai,
-            ModelRegistry builtInModels) {}
+            ModelRegistry builtInModels,
+            TerminalFactory terminals) {}
+
+    /** Opens the terminal for interactive mode. */
+    @FunctionalInterface
+    interface TerminalFactory {
+        /**
+         * Opens the terminal.
+         *
+         * @return the terminal; the caller closes it
+         * @throws IOException if it cannot be opened
+         */
+        Terminal open() throws IOException;
+    }
 
     private final Environment environment;
     private volatile @Nullable AgentSession session;
@@ -127,19 +142,22 @@ final class Cli {
         }
         boolean print = args.print() || args.mode() == CliArgs.Mode.JSON || !environment.stdinIsTerminal()
                 || !environment.stdoutIsTerminal();
-        if (!print) {
-            throw new CliArgs.UsageException("Interactive mode is not available yet; use -p or --mode json");
-        }
         FileArguments.Processed files = FileArguments.process(args.fileArgs(), environment.cwd());
-        List<String> prompts = prompts(args.messages(), files.text(), readStdin());
-        if (prompts.isEmpty()) {
+        List<String> prompts = prompts(args.messages(), files.text(), print ? readStdin() : null);
+        if (print && prompts.isEmpty()) {
             throw new CliArgs.UsageException("No message given");
         }
         SessionManager sessions = SessionSelection.open(args, environment.cwd(),
                 SessionManager.defaultSessionDir(config.agentDir(), environment.cwd()));
         var current = AgentSession.create(sessionOptions(args, config, sessions));
         session = current;
-        return new PrintMode(current, args.mode(), environment.out(), environment.err()).run(prompts, files.images());
+        if (print) {
+            return new PrintMode(current, args.mode(), environment.out(), environment.err())
+                    .run(prompts, files.images());
+        }
+        try (Terminal terminal = environment.terminals().open()) {
+            return new InteractiveMode(current, terminal).run(prompts, files.images());
+        }
     }
 
     /** What every command reads from {@code ~/.piji} and the project before it runs. */
@@ -295,7 +313,7 @@ final class Cli {
         return text.isEmpty() ? null : text;
     }
 
-    private static String version() {
+    static String version() {
         return Cli.class.getModule().getDescriptor() == null
                 ? "unknown"
                 : Cli.class.getModule().getDescriptor().rawVersion().orElse("unknown");

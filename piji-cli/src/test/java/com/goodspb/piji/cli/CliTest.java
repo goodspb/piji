@@ -35,6 +35,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.UnaryOperator;
+import org.jline.terminal.Attributes;
+import org.jline.terminal.Terminal;
+import org.jline.terminal.TerminalBuilder;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -74,8 +77,18 @@ class CliTest {
                 new PrintStream(out, true, StandardCharsets.UTF_8),
                 new PrintStream(err, true, StandardCharsets.UTF_8),
                 lookup -> PijiAi.builder().provider(capturingKeys()).build(),
-                ModelRegistry.empty().withModels(List.of(FauxProvider.SCRIPTED, FauxProvider.ECHO)));
+                ModelRegistry.empty().withModels(List.of(FauxProvider.SCRIPTED, FauxProvider.ECHO)),
+                // A dumb terminal on the same streams stands in for the user's terminal.
+                () -> TerminalBuilder.builder().system(false).type(Terminal.TYPE_DUMB).attributes(noEcho())
+                        .streams(new ByteArrayInputStream(stdin.getBytes(StandardCharsets.UTF_8)), out).build());
         return new Cli(environment).run(args);
+    }
+
+    /** Without echo, so the dumb terminal does not copy the scripted input into the output. */
+    private static Attributes noEcho() {
+        var attributes = new Attributes();
+        attributes.setLocalFlag(Attributes.LocalFlag.ECHO, false);
+        return attributes;
     }
 
     /** Wraps the faux provider to record the API key each request carries. */
@@ -234,10 +247,6 @@ class CliTest {
 
         assertThat(run("-p", "--model", "faux/faux-1")).isEqualTo(1);
         assertThat(err()).contains("No message given");
-
-        terminal = true;
-        assertThat(run("--model", "faux/faux-1", "hi")).isEqualTo(1);
-        assertThat(err()).contains("Interactive mode is not available yet; use -p or --mode json");
     }
 
     @Test
@@ -462,6 +471,43 @@ class CliTest {
         assertThat(out().lines().toList()).hasSize(2).last().asString().startsWith("faux      echo");
         assertThat(cwd.resolve("../.piji")).doesNotExist();
         assertThat(home.resolve(".piji/sessions")).doesNotExist();
+    }
+
+    @Test
+    void interactiveModeRunsInitialPromptsThenReadsUntilQuit() {
+        env = Map.of("FAUX_API_KEY", "key");
+        terminal = true;
+        stdin = "second line\n\n/quit\nnever sent\n";
+
+        int code = run("--model", "faux/echo", "first line");
+
+        assertThat(code).isZero();
+        String output = out().replace("\r", "");
+        assertThat(output).contains("piji ", "model faux/echo", "session " + home.resolve(".piji/sessions"));
+        // The initial prompt is shown like typed input, then echoed back by the model.
+        assertThat(output).contains("> first line\nfirst line\n");
+        assertThat(output.indexOf("first line")).isLessThan(output.lastIndexOf("second line"));
+        // Two requests: the blank line is skipped and nothing after /quit is sent.
+        assertThat(thinkingLevels).hasSize(2);
+        assertThat(output).doesNotContain("never sent");
+        assertThat(err()).isEmpty();
+    }
+
+    @Test
+    void interactiveModeShowsToolCallsAndErrorsAndExitsOnEndOfInput() throws Exception {
+        terminal = true;
+        stdin = "write it\nbreak it\n";
+        var args = JSON.createObjectNode().put("path", "a.txt").put("content", "x");
+        enqueue(FauxProvider.reply(StopReason.TOOL_USE, FauxProvider.toolCall("write", args)));
+        enqueue(FauxProvider.text("Wrote a.txt."));
+        enqueue(FauxProvider.failure(StopReason.ERROR, "server exploded"));
+
+        int code = run("--model", "faux/faux-1", "--no-session");
+
+        assertThat(code).isZero();
+        assertThat(out()).contains("● write  {\"path\":\"a.txt\",\"content\":\"x\"}", "Wrote a.txt.",
+                "Error: server exploded", "session (not saved)");
+        assertThat(cwd.resolve("a.txt")).hasContent("x");
     }
 
     private static List<Path> sessionFiles(Path dir) throws Exception {
