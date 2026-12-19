@@ -182,6 +182,14 @@ class CliTest {
     }
 
     @Test
+    void versionComesFromTheResourceTheBuildFillsIn() {
+        int code = run("--version");
+
+        assertThat(code).isZero();
+        assertThat(out()).matches("piji \\d+\\.\\d+\\.\\d+(-SNAPSHOT)?\n");
+    }
+
+    @Test
     void failedRequestPrintsTheErrorAndExitsWithOne() {
         enqueue(FauxProvider.failure(StopReason.ERROR, "rate limited"));
 

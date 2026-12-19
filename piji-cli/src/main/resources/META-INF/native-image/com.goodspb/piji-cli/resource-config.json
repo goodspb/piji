@@ -1,0 +1,7 @@
+{
+  "resources": {
+    "includes": [
+      {"pattern": "\\Qcom/goodspb/piji/cli/version.txt\\E"}
+    ]
+  }
+}

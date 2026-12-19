@@ -1,6 +1,7 @@
 plugins {
     id("piji.java-conventions")
     application
+    alias(libs.plugins.graalvm.native)
 }
 
 description = "The piji command line: interactive, print and JSON modes on top of the coding agent SDK."
@@ -21,7 +22,28 @@ application {
     applicationName = "piji"
 }
 
-tasks.compileJava {
-    // `piji --version` reads the module version.
-    options.javaModuleVersion = provider { project.version.toString() }
+tasks.processResources {
+    // `piji --version` reads version.txt; the native image runs on the class path, without a module version.
+    val version = project.version.toString()
+    inputs.property("version", version)
+    filesMatching("**/version.txt") {
+        expand("version" to version)
+    }
+}
+
+// `nativeCompile` builds the `piji` binary with GraalVM native-image (M4).
+graalvmNative {
+    toolchainDetection = true
+    metadataRepository {
+        enabled = true
+    }
+    binaries.named("main") {
+        imageName = "piji"
+        mainClass = "com.goodspb.piji.cli.Main"
+        buildArgs.add("--enable-url-protocols=https")
+        javaLauncher = javaToolchains.launcherFor {
+            languageVersion = JavaLanguageVersion.of(libs.versions.java.get().toInt())
+            nativeImageCapable = true
+        }
+    }
 }

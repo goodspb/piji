@@ -331,9 +331,16 @@ final class Cli {
         return text.isEmpty() ? null : text;
     }
 
+    /**
+     * The version, from the {@code version.txt} resource that the build fills in. A module version would not
+     * survive native-image, which runs on the class path.
+     */
     static String version() {
-        return Cli.class.getModule().getDescriptor() == null
-                ? "unknown"
-                : Cli.class.getModule().getDescriptor().rawVersion().orElse("unknown");
+        try (var in = Cli.class.getResourceAsStream("version.txt")) {
+            String version = in == null ? "" : new String(in.readAllBytes(), StandardCharsets.UTF_8).strip();
+            return version.isEmpty() ? "unknown" : version;
+        } catch (IOException e) {
+            return "unknown";
+        }
     }
 }

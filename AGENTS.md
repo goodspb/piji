@@ -16,7 +16,7 @@ next to this repository and, when in doubt about a behavior, check how Pi does i
 6. **Every public API has Javadoc.** The build enforces it (`-Xdoclint:all/protected` with `-Werror`).
    Types in `internal` packages are not exported (JPMS `module-info.java`).
 7. **Run `./gradlew check` before finishing any task.** After changing `piji-ai` or `piji-cli`, also run
-   `./gradlew :piji-cli:nativeCompile` (once the native build exists).
+   `./gradlew :piji-cli:nativeCompile` and run the binary once (`piji --version`).
 8. **Tests never call real LLMs by default.** Tests that need a real API are enabled with
    `PIJI_LIVE_TESTS=1`.
 9. **Work milestone by milestone** (SPEC section 11). Do not start the next milestone's features before the
