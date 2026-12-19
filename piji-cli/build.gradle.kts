@@ -47,3 +47,19 @@ graalvmNative {
         }
     }
 }
+
+// The JVM distribution, piji-<version>-jvm.zip: the jars in lib/ and the start scripts in bin/, run on the module
+// path. Needs Java 21 or newer. A fat jar would merge the modules and lose JPMS, so it is not used.
+tasks.distZip {
+    archiveClassifier = "jvm"
+}
+
+tasks.distTar {
+    enabled = false
+}
+
+distributions.main {
+    contents {
+        from(rootProject.file("LICENSE"))
+    }
+}
