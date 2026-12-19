@@ -7,6 +7,7 @@ import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.PijiAi;
 import com.goodspb.piji.ai.StreamOptions;
 import com.goodspb.piji.ai.ThinkingLevel;
+import com.goodspb.piji.coding.session.SessionManager;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
@@ -21,12 +22,14 @@ import org.jspecify.annotations.Nullable;
  * @param appendSystemPrompt text appended as the {@code addendum} section; empty for none
  * @param contextFiles project instructions shown in the {@code project_context} section, such as those found by
  *     {@link ContextFiles#load}
+ * @param sessionManager where the conversation is kept; a session that already holds messages is continued
  */
 public record SessionOptions(
         AgentOptions agent,
         @Nullable String customPrompt,
         String appendSystemPrompt,
-        List<SystemPrompt.ContextFile> contextFiles) {
+        List<SystemPrompt.ContextFile> contextFiles,
+        SessionManager sessionManager) {
 
     /**
      * Checks the arguments.
@@ -35,9 +38,11 @@ public record SessionOptions(
      * @param customPrompt a replacement preamble, or {@code null}
      * @param appendSystemPrompt addendum text
      * @param contextFiles project instructions
+     * @param sessionManager the session store
      */
     public SessionOptions {
         Objects.requireNonNull(agent, "agent");
+        Objects.requireNonNull(sessionManager, "sessionManager");
         Objects.requireNonNull(appendSystemPrompt, "appendSystemPrompt");
         contextFiles = List.copyOf(contextFiles);
     }
@@ -59,9 +64,11 @@ public record SessionOptions(
         private @Nullable String customPrompt;
         private String appendSystemPrompt = "";
         private List<SystemPrompt.ContextFile> contextFiles = List.of();
+        private @Nullable SessionManager sessionManager;
 
         private Builder(Model model) {
-            this.agent = AgentOptions.builder(model).tools(CodingTools.defaults());
+            this.agent = AgentOptions.builder(model).tools(CodingTools.defaults())
+                    .convertToLlm(CodingMessage::convertToLlm);
         }
 
         /**
@@ -164,13 +171,27 @@ public record SessionOptions(
         }
 
         /**
+         * Sets where the conversation is kept. Default: {@link SessionManager#inMemory} for the working
+         * directory.
+         *
+         * @param sessionManager the session store; one that already holds messages is continued
+         * @return this builder
+         */
+        public Builder sessionManager(SessionManager sessionManager) {
+            this.sessionManager = Objects.requireNonNull(sessionManager, "sessionManager");
+            return this;
+        }
+
+        /**
          * Builds the options.
          *
          * @return the options
          * @throws IllegalArgumentException if two tools share a name
          */
         public SessionOptions build() {
-            return new SessionOptions(agent.build(), customPrompt, appendSystemPrompt, contextFiles);
+            AgentOptions built = agent.build();
+            SessionManager sessions = sessionManager != null ? sessionManager : SessionManager.inMemory(built.cwd());
+            return new SessionOptions(built, customPrompt, appendSystemPrompt, contextFiles, sessions);
         }
     }
 }

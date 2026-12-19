@@ -9,10 +9,16 @@ import com.goodspb.piji.ai.Message;
 import com.goodspb.piji.ai.PijiAi;
 import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.SystemMessage;
+import com.goodspb.piji.ai.TextContent;
+import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.ai.Tool;
 import com.goodspb.piji.ai.Transcripts;
 import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.ai.provider.FauxProvider;
+import com.goodspb.piji.coding.session.MessageJson;
+import com.goodspb.piji.coding.session.SessionContext;
+import com.goodspb.piji.coding.session.SessionEntry;
+import com.goodspb.piji.coding.session.SessionManager;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -119,5 +125,86 @@ class AgentSessionTest {
                 .doesNotContain("<tools>");
         // The tools are still declared.
         assertThat(session.state().tools()).hasSize(4);
+    }
+
+    @Test
+    void messagesAreRecordedAndAResumedSessionContinuesTheTranscript() throws Exception {
+        enqueue(FauxProvider.text("hello"));
+        enqueue(FauxProvider.text("again"));
+        Path sessions = dir.resolve("sessions");
+        var first = AgentSession.create(options().sessionManager(SessionManager.create(dir, sessions)).build());
+        first.prompt("hi").join();
+        Path file = first.sessionManager().sessionFile();
+
+        List<SessionEntry> recorded = SessionManager.open(file, dir, sessions).entries();
+        assertThat(recorded).extracting(entry -> entry.getClass().getSimpleName()).containsExactly(
+                "ModelChangeEntry", "ThinkingLevelChangeEntry", "MessageEntry", "MessageEntry", "MessageEntry");
+        // The file keeps millisecond timestamps, as Pi does, so compare what was written.
+        assertThat(recorded.subList(2, 5)).extracting(entry -> json(((SessionEntry.MessageEntry) entry).message()))
+                .isEqualTo(json(first.state().messages()));
+
+        var resumed = AgentSession.create(options().thinking(ThinkingLevel.HIGH)
+                .sessionManager(SessionManager.open(file, dir, sessions)).build());
+        assertThat(json(resumed.state().messages())).isEqualTo(json(first.state().messages()));
+        resumed.prompt("more").join();
+
+        List<Message> sent = requests.get(1).messages();
+        assertThat(sent).filteredOn(UserMessage.class::isInstance).hasSize(2);
+        assertThat(systemMessages(resumed.state().messages())).hasSize(1);
+        SessionContext context = SessionManager.open(file, dir, sessions).buildContext();
+        assertThat(context.thinkingLevel()).isEqualTo(ThinkingLevel.HIGH);
+        assertThat(json(context.messages())).isEqualTo(json(resumed.state().messages()));
+    }
+
+    @Test
+    void modelAndThinkingChangesAreRecordedOnlyWhenTheyChange() {
+        var session = session();
+        SessionManager sessions = session.sessionManager();
+        int before = sessions.entries().size();
+
+        session.setThinkingLevel(ThinkingLevel.OFF);
+        session.setModel(FauxProvider.SCRIPTED);
+        assertThat(sessions.entries()).hasSize(before);
+
+        session.setThinkingLevel(ThinkingLevel.LOW);
+        session.setModel(FauxProvider.ECHO);
+        SessionContext context = sessions.buildContext();
+        assertThat(sessions.entries()).hasSize(before + 2);
+        assertThat(context.thinkingLevel()).isEqualTo(ThinkingLevel.LOW);
+        assertThat(context.model()).isEqualTo(new SessionContext.ModelRef("faux", "echo"));
+    }
+
+    @Test
+    void aCompactedSessionSendsTheSummaryAsAUserMessage() {
+        enqueue(FauxProvider.text("ok"));
+        var sessions = SessionManager.inMemory(dir);
+        sessions.appendMessage(AgentMessage.of(UserMessage.of("old question")));
+        String kept = sessions.appendMessage(AgentMessage.of(UserMessage.of("kept question")));
+        sessions.appendCompaction("we fixed the bug", kept, 100, null);
+        var session = AgentSession.create(options().sessionManager(sessions).build());
+
+        session.prompt("next").join();
+
+        List<String> texts = requests.getFirst().messages().stream()
+                .filter(UserMessage.class::isInstance)
+                .map(message -> ((TextContent) ((UserMessage) message).content().getFirst()).text())
+                .toList();
+        assertThat(texts).containsExactly(
+                CodingMessage.COMPACTION_SUMMARY_PREFIX + "we fixed the bug" + CodingMessage.COMPACTION_SUMMARY_SUFFIX,
+                "kept question", "next");
+    }
+
+    private static List<String> json(List<AgentMessage> messages) {
+        return messages.stream().map(AgentSessionTest::json).toList();
+    }
+
+    private static String json(AgentMessage message) {
+        return MessageJson.encode(message).toString();
+    }
+
+    private SessionOptions.Builder options() {
+        return SessionOptions.builder(FauxProvider.SCRIPTED)
+                .ai(PijiAi.builder().provider(faux).build())
+                .cwd(dir);
     }
 }
