@@ -156,7 +156,8 @@ final class Cli {
                     .run(prompts, files.images());
         }
         try (Terminal terminal = environment.terminals().open()) {
-            return new InteractiveMode(current, terminal).run(prompts, files.images());
+            var interactive = new InteractiveMode(current, terminal, Theme.of(terminal, environment.env()));
+            return interactive.run(prompts, files.images());
         }
     }
 

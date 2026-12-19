@@ -505,8 +505,9 @@ class CliTest {
         int code = run("--model", "faux/faux-1", "--no-session");
 
         assertThat(code).isZero();
-        assertThat(out()).contains("● write  {\"path\":\"a.txt\",\"content\":\"x\"}", "Wrote a.txt.",
-                "Error: server exploded", "session (not saved)");
+        // A dumb terminal gets no colors; the write block shows what was written, then a blank line.
+        assertThat(out().replace("\r", "")).contains("> write it\n● write  a.txt\n  x\n\nWrote a.txt.\n",
+                "> break it\nError: server exploded\n", "session (not saved)").doesNotContain("\u001b[");
         assertThat(cwd.resolve("a.txt")).hasContent("x");
     }
 

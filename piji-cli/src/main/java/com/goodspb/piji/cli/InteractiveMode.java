@@ -8,9 +8,11 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletionException;
+import org.jline.keymap.KeyMap;
 import org.jline.reader.EndOfFileException;
 import org.jline.reader.LineReader;
 import org.jline.reader.LineReaderBuilder;
+import org.jline.reader.Reference;
 import org.jline.reader.UserInterruptException;
 import org.jline.terminal.Terminal;
 
@@ -19,22 +21,38 @@ import org.jline.terminal.Terminal;
  * one prompt at a time and run it, showing an error and carrying on when a run fails.
  *
  * <p>Output is appended to the terminal, never redrawn, so it stays in the scrollback. While a run is active
- * the prompt is not shown; Ctrl+C aborts the run. At the prompt, Ctrl+C twice, Ctrl+D or {@code /quit} exits.
+ * the prompt is not shown; Ctrl+C aborts the run. At the prompt, Ctrl+C twice, Ctrl+D or {@code /quit} exits,
+ * Ctrl+O expands or collapses tool output and Ctrl+T shows or hides thinking (Pi's default keys).
  */
 final class InteractiveMode {
 
     private static final String PROMPT = "> ";
+    private static final String TOGGLE_TOOLS = "piji-toggle-tools";
+    private static final String TOGGLE_THINKING = "piji-toggle-thinking";
 
     private final AgentSession session;
     private final Terminal terminal;
     private final PrintWriter out;
     private final LineReader reader;
+    private final EventPrinter printer;
 
-    InteractiveMode(AgentSession session, Terminal terminal) {
+    InteractiveMode(AgentSession session, Terminal terminal, Theme theme) {
         this.session = session;
         this.terminal = terminal;
         this.out = terminal.writer();
         this.reader = LineReaderBuilder.builder().terminal(terminal).appName("piji").build();
+        this.printer = new EventPrinter(theme, () -> terminal.getSize().getColumns(), this::println);
+        bind(TOGGLE_TOOLS, 'O', printer::toggleTools);
+        bind(TOGGLE_THINKING, 'T', printer::toggleThinking);
+    }
+
+    /** Binds Ctrl+key at the prompt to an action that only prints. */
+    private void bind(String name, char key, Runnable action) {
+        reader.getWidgets().put(name, () -> {
+            action.run();
+            return true;
+        });
+        reader.getKeyMaps().get(LineReader.MAIN).bind(new Reference(name), KeyMap.ctrl(key));
     }
 
     /**
@@ -46,8 +64,7 @@ final class InteractiveMode {
      */
     int run(List<String> prompts, List<ImageContent> images) {
         printHeader();
-        var renderer = new EventPrinter(out);
-        var subscription = session.subscribe(renderer::accept);
+        var subscription = session.subscribe(printer::accept);
         try {
             for (int i = 0; i < prompts.size(); i++) {
                 // Shown as if typed at the prompt, so the transcript on screen reads the same.
@@ -106,12 +123,17 @@ final class InteractiveMode {
         println("model " + model.provider() + "/" + model.id() + " · thinking "
                 + session.state().thinking().name().toLowerCase(Locale.ROOT));
         println("session " + (file == null ? "(not saved)" : file));
-        println("Ctrl+C aborts a run · Ctrl+C twice or /quit exits");
+        println("Ctrl+C aborts a run · Ctrl+O tool output · Ctrl+T thinking · Ctrl+C twice or /quit exits");
         println("");
     }
 
+    /** Prints a line: above the prompt while one is shown, else appended. */
     private void println(String line) {
-        out.println(line);
-        out.flush();
+        if (reader.isReading()) {
+            reader.printAbove(line);
+        } else {
+            out.println(line);
+            out.flush();
+        }
     }
 }
