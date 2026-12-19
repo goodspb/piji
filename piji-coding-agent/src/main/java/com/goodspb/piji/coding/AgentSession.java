@@ -155,7 +155,8 @@ public final class AgentSession {
     /**
      * Adds a listener for the session's events.
      *
-     * @param listener called for every event; exceptions it throws are logged and ignored
+     * @param listener called for every event on the run's thread; an exception it throws ends the run with an
+     *     error message, as {@link Agent#subscribe} describes
      * @return closes the subscription
      */
     public Subscription subscribe(Consumer<AgentEvent> listener) {

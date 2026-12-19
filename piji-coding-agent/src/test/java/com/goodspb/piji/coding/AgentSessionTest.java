@@ -18,11 +18,13 @@ import com.goodspb.piji.ai.provider.FauxProvider;
 import com.goodspb.piji.coding.session.MessageJson;
 import com.goodspb.piji.coding.session.SessionContext;
 import com.goodspb.piji.coding.session.SessionEntry;
+import com.goodspb.piji.coding.session.SessionException;
 import com.goodspb.piji.coding.session.SessionManager;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -192,6 +194,21 @@ class AgentSessionTest {
         assertThat(texts).containsExactly(
                 CodingMessage.COMPACTION_SUMMARY_PREFIX + "we fixed the bug" + CodingMessage.COMPACTION_SUMMARY_SUFFIX,
                 "kept question", "next");
+    }
+
+    @Test
+    void aSessionFileThatCannotBeWrittenFailsTheRun() throws Exception {
+        enqueue(FauxProvider.text("never sent"));
+        Path blocked = Files.writeString(dir.resolve("not-a-directory"), "");
+        var session = AgentSession.create(options().sessionManager(SessionManager.create(dir, blocked)).build());
+
+        var run = session.prompt("hi");
+        session.waitForIdle();
+
+        assertThat(run).failsWithin(1, TimeUnit.SECONDS).withThrowableThat()
+                .havingCause().isInstanceOf(SessionException.class).withMessageStartingWith("Failed to write");
+        assertThat(requests).isEmpty();
+        assertThat(session.state().isStreaming()).isFalse();
     }
 
     private static List<String> json(List<AgentMessage> messages) {

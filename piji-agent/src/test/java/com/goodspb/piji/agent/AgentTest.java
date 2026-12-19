@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import tools.jackson.databind.JsonNode;
@@ -214,23 +215,41 @@ class AgentTest {
     }
 
     @Test
-    void listenerFailuresDoNotStopTheRunAndSubscriptionsClose() {
-        faux.enqueue(FauxProvider.text("one"), FauxProvider.text("two"));
+    void aListenerFailureEndsTheRunWithAnErrorMessage() {
+        faux.enqueue(FauxProvider.text("never sent"), FauxProvider.text("two"));
         var agent = new Agent(options().build());
-        var seen = new CopyOnWriteArrayList<AgentEvent>();
+        var failed = new AtomicBoolean();
         agent.subscribe(event -> {
-            throw new IllegalStateException("listener bug");
+            if (event instanceof AgentEvent.MessageEnd && failed.compareAndSet(false, true)) {
+                throw new IllegalStateException("disk full");
+            }
         });
-        Subscription subscription = agent.subscribe(seen::add);
 
         agent.prompt("first").join();
-        int afterFirst = seen.size();
-        subscription.close();
-        agent.prompt("second").join();
 
-        assertThat(afterFirst).isPositive();
-        assertThat(seen).hasSize(afterFirst);
-        assertThat(((AssistantMessage) llm(agent).getLast()).text()).isEqualTo("two");
+        var last = (AssistantMessage) llm(agent).getLast();
+        assertThat(last.stopReason()).isEqualTo(StopReason.ERROR);
+        assertThat(last.errorMessage()).isEqualTo("disk full");
+        assertThat(agent.state().errorMessage()).isEqualTo("disk full");
+        assertThat(agent.state().isStreaming()).isFalse();
+    }
+
+    @Test
+    void aListenerThatAlsoFailsOnTheErrorFailsTheRunAndSubscriptionsClose() {
+        faux.enqueue(FauxProvider.text("one"), FauxProvider.text("two"));
+        var agent = new Agent(options().build());
+        Subscription broken = agent.subscribe(event -> {
+            throw new IllegalStateException("disk full");
+        });
+
+        var run = agent.prompt("first");
+        agent.waitForIdle();
+
+        assertThat(run).failsWithin(1, TimeUnit.SECONDS).withThrowableThat()
+                .havingCause().withMessage("disk full");
+        broken.close();
+        agent.prompt("second").join();
+        assertThat(((AssistantMessage) llm(agent).getLast()).text()).isEqualTo("one");
     }
 
     @Test

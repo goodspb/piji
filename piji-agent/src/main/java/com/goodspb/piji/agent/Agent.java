@@ -37,8 +37,6 @@ import org.jspecify.annotations.Nullable;
  */
 public final class Agent {
 
-    private static final System.Logger LOG = System.getLogger(Agent.class.getName());
-
     private final AgentOptions options;
     private final ReentrantLock stateLock = new ReentrantLock();
     private final ReentrantLock eventLock = new ReentrantLock();
@@ -150,7 +148,8 @@ public final class Agent {
      * Starts a run with a user message.
      *
      * @param text the message text
-     * @return completes when the run ends; failed if a run is already active
+     * @return completes when the run ends; failed if a run is already active, or if a listener failed on the
+     *     events that report a failed run
      */
     public CompletableFuture<Void> prompt(String text) {
         return prompt(text, List.of());
@@ -161,7 +160,8 @@ public final class Agent {
      *
      * @param text the message text
      * @param images images to attach after the text
-     * @return completes when the run ends; failed if a run is already active
+     * @return completes when the run ends; failed if a run is already active, or if a listener failed on the
+     *     events that report a failed run
      */
     public CompletableFuture<Void> prompt(String text, List<ImageContent> images) {
         return prompt(List.of(userMessage(text, images)));
@@ -171,7 +171,8 @@ public final class Agent {
      * Starts a run with the given messages. A {@link SystemMessage} among them changes the prompt or tools.
      *
      * @param prompts the messages to add
-     * @return completes when the run ends; failed if a run is already active
+     * @return completes when the run ends; failed if a run is already active, or if a listener failed on the
+     *     events that report a failed run
      */
     public CompletableFuture<Void> prompt(List<? extends AgentMessage> prompts) {
         List<AgentMessage> copy = List.copyOf(prompts);
@@ -284,18 +285,19 @@ public final class Agent {
         }
     }
 
-    /** Blocks until no run is active. */
+    /** Blocks until no run is active; a run that failed counts as finished. */
     public void waitForIdle() {
         Run run = activeRun();
         if (run != null) {
-            run.done().join();
+            run.done().handle((ignored, error) -> null).join();
         }
     }
 
     /**
      * Adds a listener for the agent's events.
      *
-     * @param listener called for every event; exceptions it throws are logged and ignored
+     * @param listener called for every event on the run's thread; an exception it throws ends the run with an
+     *     error message, and if it throws again for that message, the run's future fails
      * @return closes the subscription
      */
     public Subscription subscribe(Consumer<AgentEvent> listener) {
@@ -328,17 +330,31 @@ public final class Agent {
     }
 
     private void execute(Run run, AgentLoop loop, AgentContext context, RunBody body) {
+        RuntimeException unreported = null;
         try {
             body.run(loop, context);
         } catch (RuntimeException e) {
-            reportFailure(e, run.cancel().isCancelled());
+            try {
+                reportFailure(e, run.cancel().isCancelled());
+            } catch (RuntimeException again) {
+                // A listener also failed on the failure events, as when a session file cannot be written: like
+                // Pi's prompt(), the run's future fails.
+                if (again != e) {
+                    again.addSuppressed(e);
+                }
+                unreported = again;
+            }
         } finally {
             withState(() -> {
                 streamingMessage = null;
                 pendingToolCalls = Set.of();
                 active = null;
             });
-            run.done().complete(null);
+            if (unreported == null) {
+                run.done().complete(null);
+            } else {
+                run.done().completeExceptionally(unreported);
+            }
         }
     }
 
@@ -373,17 +389,16 @@ public final class Agent {
                 .build();
     }
 
-    /** Updates the state from an event, then calls the listeners; one event at a time. */
+    /**
+     * Updates the state from an event, then calls the listeners; one event at a time. As in Pi, an exception
+     * from a listener is not caught: it stops the loop, which then ends the run with an error message.
+     */
     private void dispatch(AgentEvent event) {
         eventLock.lock();
         try {
             withState(() -> apply(event));
             for (Consumer<AgentEvent> listener : listeners) {
-                try {
-                    listener.accept(event);
-                } catch (RuntimeException e) {
-                    LOG.log(System.Logger.Level.WARNING, "Agent event listener failed", e);
-                }
+                listener.accept(event);
             }
         } finally {
             eventLock.unlock();
