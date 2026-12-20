@@ -3,6 +3,7 @@ package com.goodspb.piji.coding;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.goodspb.piji.ai.ThinkingLevel;
+import com.goodspb.piji.coding.compaction.CompactionSettings;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -84,6 +85,34 @@ class SettingsTest {
                 "Ignoring setting defaultTools: expected a list of tool names",
                 "Ignoring setting defaultModel: expected a string",
                 "Ignoring setting defaultThinkingLevel: unknown level huge");
+    }
+
+    @Test
+    void compactionSettingsMergeKeyByKeyOverPisDefaults() {
+        assertThat(Settings.EMPTY.compaction()).isEqualTo(CompactionSettings.DEFAULT);
+        Settings settings = of("""
+                {"compaction": {"enabled": false, "reserveTokens": 8000}}""", """
+                {"compaction": {"keepRecentTokens": 1000, "reserveTokens": 4000}}""");
+
+        assertThat(settings.compaction()).isEqualTo(new CompactionSettings(false, 4000, 1000));
+        assertThat(warnings).isEmpty();
+    }
+
+    @Test
+    void badCompactionValuesKeepTheDefaultWithAWarning() {
+        Settings settings = of("""
+                {"compaction": {"enabled": "no", "reserveTokens": -1, "keepRecentTokens": 1.5}}""", "{}");
+
+        assertThat(settings.compaction()).isEqualTo(CompactionSettings.DEFAULT);
+        assertThat(warnings).containsExactly(
+                "Ignoring setting compaction.enabled: expected true or false",
+                "Ignoring setting compaction.reserveTokens: expected a non-negative integer",
+                "Ignoring setting compaction.keepRecentTokens: expected a non-negative integer");
+
+        warnings.clear();
+        assertThat(of("""
+                {"compaction": 5}""", "{}").compaction()).isEqualTo(CompactionSettings.DEFAULT);
+        assertThat(warnings).containsExactly("Ignoring setting compaction: expected an object");
     }
 
     @Test

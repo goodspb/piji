@@ -21,6 +21,7 @@ import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.ai.provider.FauxProvider;
 import com.goodspb.piji.coding.Settings;
+import com.goodspb.piji.coding.compaction.CompactionSettings;
 import com.goodspb.piji.coding.session.SessionContext;
 import com.goodspb.piji.coding.session.SessionManager;
 import java.io.ByteArrayInputStream;
@@ -301,7 +302,7 @@ class CliTest {
     @Test
     void settingsDefaultModelIsUsedOnlyWhenItsProviderHasAKey() throws Exception {
         ModelRegistry registry = ModelRegistry.builtIn();
-        var settings = new Settings("deepseek", "deepseek-flash", null, null, null, null);
+        var settings = new Settings("deepseek", "deepseek-flash", null, null, null, null, CompactionSettings.DEFAULT);
 
         assertThat(ModelSelection.select(registry, null, null, settings, p -> true).id())
                 .isEqualTo("deepseek-flash");

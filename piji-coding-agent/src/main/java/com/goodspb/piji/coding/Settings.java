@@ -1,6 +1,7 @@
 package com.goodspb.piji.coding;
 
 import com.goodspb.piji.ai.ThinkingLevel;
+import com.goodspb.piji.coding.compaction.CompactionSettings;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -29,6 +30,8 @@ import tools.jackson.databind.node.ObjectNode;
  *     modifiers; {@code null} when unset
  * @param shellPath the shell the bash tool runs, or {@code null} for the default
  * @param httpProxy the proxy for HTTP and HTTPS requests when the environment sets none, or {@code null}
+ * @param compaction {@code compaction.enabled}, {@code compaction.reserveTokens} and
+ *     {@code compaction.keepRecentTokens}, each falling back to Pi's default
  */
 public record Settings(
         @Nullable String defaultProvider,
@@ -36,10 +39,11 @@ public record Settings(
         @Nullable ThinkingLevel defaultThinkingLevel,
         @Nullable List<String> defaultTools,
         @Nullable String shellPath,
-        @Nullable String httpProxy) {
+        @Nullable String httpProxy,
+        CompactionSettings compaction) {
 
     /** No settings. */
-    public static final Settings EMPTY = new Settings(null, null, null, null, null, null);
+    public static final Settings EMPTY = new Settings(null, null, null, null, null, null, CompactionSettings.DEFAULT);
 
     /** The tools enabled when {@code defaultTools} does not change them, as in Pi. */
     public static final List<String> DEFAULT_TOOL_NAMES = List.of("read", "bash", "edit", "write");
@@ -56,6 +60,7 @@ public record Settings(
      * @param defaultTools the {@code defaultTools} entries, or {@code null}
      * @param shellPath the shell, or {@code null}
      * @param httpProxy the proxy URL, or {@code null}
+     * @param compaction the compaction settings
      */
     public Settings {
         defaultTools = defaultTools == null ? null : List.copyOf(defaultTools);
@@ -95,7 +100,8 @@ public record Settings(
                 thinking(merged, warnings),
                 tools,
                 string(merged, "shellPath", warnings),
-                string(object(global), "httpProxy", warnings));
+                string(object(global), "httpProxy", warnings),
+                compaction(merged, warnings));
     }
 
     /**
@@ -213,6 +219,43 @@ public record Settings(
             return null;
         }
         return list;
+    }
+
+    /** Pi's {@code getCompactionSettings}, without per-model overrides; a bad value warns and keeps the default. */
+    private static CompactionSettings compaction(JsonNode settings, Consumer<String> warnings) {
+        JsonNode node = settings.path("compaction");
+        CompactionSettings defaults = CompactionSettings.DEFAULT;
+        if (node.isMissingNode() || node.isNull()) {
+            return defaults;
+        }
+        if (!node.isObject()) {
+            warnings.accept("Ignoring setting compaction: expected an object");
+            return defaults;
+        }
+        boolean enabled = defaults.enabled();
+        JsonNode value = node.get("enabled");
+        if (value != null && !value.isNull()) {
+            if (value.isBoolean()) {
+                enabled = value.booleanValue();
+            } else {
+                warnings.accept("Ignoring setting compaction.enabled: expected true or false");
+            }
+        }
+        return new CompactionSettings(enabled,
+                tokens(node, "reserveTokens", defaults.reserveTokens(), warnings),
+                tokens(node, "keepRecentTokens", defaults.keepRecentTokens(), warnings));
+    }
+
+    private static int tokens(JsonNode compaction, String field, int fallback, Consumer<String> warnings) {
+        JsonNode value = compaction.get(field);
+        if (value == null || value.isNull()) {
+            return fallback;
+        }
+        if (!value.isIntegralNumber() || !value.canConvertToInt() || value.intValue() < 0) {
+            warnings.accept("Ignoring setting compaction." + field + ": expected a non-negative integer");
+            return fallback;
+        }
+        return value.intValue();
     }
 
     private static @Nullable ThinkingLevel thinking(JsonNode settings, Consumer<String> warnings) {
