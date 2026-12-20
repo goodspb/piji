@@ -6,4 +6,5 @@ description = "Coding agent SDK: built-in file and shell tools, system prompt an
 
 dependencies {
     api(project(":piji-agent"))
+    implementation(libs.snakeyaml.engine)
 }

@@ -7,6 +7,7 @@ assertj = "3.27.7"
 graalvm-native = "1.1.21"
 picocli = "4.7.7"
 jline = "4.7.1"
+snakeyaml-engine = "3.2"
 
 [libraries]
 jackson-databind = { module = "tools.jackson.core:jackson-databind", version.ref = "jackson" }
@@ -18,6 +19,7 @@ assertj-core = { module = "org.assertj:assertj-core", version.ref = "assertj" }
 picocli = { module = "info.picocli:picocli", version.ref = "picocli" }
 jline-reader = { module = "org.jline:jline-reader", version.ref = "jline" }
 jline-terminal = { module = "org.jline:jline-terminal", version.ref = "jline" }
+snakeyaml-engine = { module = "org.snakeyaml:snakeyaml-engine", version.ref = "snakeyaml-engine" }
 
 [plugins]
 graalvm-native = { id = "org.graalvm.buildtools.native", version.ref = "graalvm-native" }

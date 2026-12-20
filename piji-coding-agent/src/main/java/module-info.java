@@ -4,9 +4,11 @@
 module com.goodspb.piji.coding {
     requires transitive com.goodspb.piji.agent;
     requires static transitive org.jspecify;
+    requires org.snakeyaml.engine;
 
     exports com.goodspb.piji.coding;
     exports com.goodspb.piji.coding.compaction;
+    exports com.goodspb.piji.coding.resources;
     exports com.goodspb.piji.coding.session;
     exports com.goodspb.piji.coding.tools;
 }
