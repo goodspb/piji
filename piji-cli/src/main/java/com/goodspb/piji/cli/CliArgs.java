@@ -26,6 +26,8 @@ import picocli.CommandLine.ParseResult;
  * @param noContextFiles whether to skip loading {@code AGENTS.md} and {@code CLAUDE.md} files
  * @param skills skill files or directories given with {@code --skill}, loaded even with {@code --no-skills}
  * @param noSkills whether to skip the default skill directories
+ * @param prompts prompt files or directories given with {@code --prompt}, loaded even with {@code --no-prompts}
+ * @param noPrompts whether to skip the default prompt directories
  * @param continueSession whether to continue the most recent session of the working directory
  * @param resume whether to pick a session to resume when interactive mode starts
  * @param session a session file path, or a session id or id prefix, to open; or {@code null}
@@ -49,6 +51,8 @@ record CliArgs(
         boolean noContextFiles,
         List<String> skills,
         boolean noSkills,
+        List<String> prompts,
+        boolean noPrompts,
         boolean continueSession,
         boolean resume,
         @Nullable String session,
@@ -70,6 +74,7 @@ record CliArgs(
     CliArgs {
         tools = tools == null ? null : List.copyOf(tools);
         skills = List.copyOf(skills);
+        prompts = List.copyOf(prompts);
         fileArgs = List.copyOf(fileArgs);
         messages = List.copyOf(messages);
     }
@@ -103,10 +108,11 @@ record CliArgs(
         spec.addOption(option("--append-system-prompt", "<text>", "Append text to the system prompt"));
         spec.addOption(option("--api-key", "<key>", "API key for the model's provider"));
         spec.addOption(flag("Disable AGENTS.md and CLAUDE.md discovery and loading", "-nc", "--no-context-files"));
-        spec.addOption(OptionSpec.builder("--skill").paramLabel("<path>").arity("1").type(List.class)
-                .auxiliaryTypes(String.class).description("Load a skill file or directory (can be used multiple times)")
-                .build());
+        spec.addOption(repeatable("--skill", "<path>", "Load a skill file or directory (can be used multiple times)"));
         spec.addOption(flag("Disable skills discovery and loading", "-ns", "--no-skills"));
+        spec.addOption(repeatable("--prompt", "<path>",
+                "Load a prompt file or directory (can be used multiple times)"));
+        spec.addOption(flag("Disable prompts discovery and loading", "-np", "--no-prompts"));
         spec.addOption(flag("Continue the most recent session for the current directory", "-c", "--continue"));
         spec.addOption(flag("Pick a session to resume", "-r", "--resume"));
         spec.addOption(option("--session", "<path|id>", "Use a specific session file, or a session id or prefix"));
@@ -164,6 +170,8 @@ record CliArgs(
                 result.hasMatchedOption("--no-context-files"),
                 result.matchedOptionValue("--skill", List.<String>of()),
                 result.hasMatchedOption("--no-skills"),
+                result.matchedOptionValue("--prompt", List.<String>of()),
+                result.hasMatchedOption("--no-prompts"),
                 result.hasMatchedOption("--continue"),
                 result.hasMatchedOption("--resume"),
                 result.matchedOptionValue("--session", null),
@@ -186,6 +194,11 @@ record CliArgs(
 
     private static OptionSpec option(String name, String label, String description) {
         return OptionSpec.builder(name).paramLabel(label).type(String.class).description(description).build();
+    }
+
+    private static OptionSpec repeatable(String name, String label, String description) {
+        return OptionSpec.builder(name).paramLabel(label).arity("1").type(List.class).auxiliaryTypes(String.class)
+                .description(description).build();
     }
 
     private static OptionSpec flag(String description, String... names) {

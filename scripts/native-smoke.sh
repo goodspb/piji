@@ -49,4 +49,10 @@ skill=$(run -p --model faux/echo "/skill:demo go" 2>/dev/null)
 echo "$skill" | grep -q '^<skill name="demo"' || fail "/skill:demo was not expanded: '$skill'"
 echo "$skill" | grep -q '^go$' || fail "/skill:demo lost its request: '$skill'"
 
+# Prompts: /name expands with shell-like arguments.
+mkdir -p .piji/prompts
+printf -- '---\nargument-hint: "[focus]"\n---\nReview. Focus: ${1:-bugs}, then $2.\n' >.piji/prompts/review.md
+expanded=$(run -p --model faux/echo '/review "error handling" tests' 2>/dev/null)
+[ "$expanded" = "Review. Focus: error handling, then tests." ] || fail "/review printed '$expanded'"
+
 echo "native smoke test passed: $version"

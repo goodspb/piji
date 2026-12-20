@@ -19,7 +19,7 @@ class SkillInvocationTest {
         Path file = root.resolve("haiku/SKILL.md");
         Files.createDirectories(file.getParent());
         Files.writeString(file, content);
-        return new Skill("haiku", "Write a haiku.", file, file.getParent(), Skill.Source.PROJECT, false);
+        return new Skill("haiku", "Write a haiku.", file, file.getParent(), ResourceSource.PROJECT, false);
     }
 
     @Test

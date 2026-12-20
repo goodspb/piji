@@ -21,18 +21,9 @@ public record Skill(
         String description,
         Path filePath,
         Path baseDir,
-        Source source,
+        ResourceSource source,
         boolean disableModelInvocation) {
 
-    /** Where a skill was found. */
-    public enum Source {
-        /** The user's skills directory, {@code ~/.piji/skills}. */
-        USER,
-        /** The project's skills directory, {@code .piji/skills} under the working directory. */
-        PROJECT,
-        /** A path given explicitly, such as with {@code --skill}. */
-        PATH
-    }
 
     /**
      * Checks the components.

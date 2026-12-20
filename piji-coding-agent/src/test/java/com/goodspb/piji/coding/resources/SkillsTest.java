@@ -32,10 +32,10 @@ class SkillsTest {
     void loadsAValidSkill() throws Exception {
         Path file = write("skills/valid-skill/SKILL.md", skill("valid-skill", "A valid skill for testing."));
 
-        var result = Skills.fromDirectory(root.resolve("skills/valid-skill"), Skill.Source.USER);
+        var result = Skills.fromDirectory(root.resolve("skills/valid-skill"), ResourceSource.USER);
 
         assertThat(result.skills()).containsExactly(new Skill("valid-skill", "A valid skill for testing.",
-                file, file.getParent(), Skill.Source.USER, false));
+                file, file.getParent(), ResourceSource.USER, false));
         assertThat(result.diagnostics()).isEmpty();
     }
 
@@ -44,7 +44,7 @@ class SkillsTest {
         write("skills/dir-name/SKILL.md", "---\ndescription: No name here.\n---\n");
         write("skills/other-dir/SKILL.md", skill("different-name", "Name differs."));
 
-        var result = Skills.fromDirectory(root.resolve("skills"), Skill.Source.USER);
+        var result = Skills.fromDirectory(root.resolve("skills"), ResourceSource.USER);
 
         assertThat(result.skills()).extracting(Skill::name).containsExactly("dir-name", "different-name");
         assertThat(result.diagnostics()).isEmpty();
@@ -57,7 +57,7 @@ class SkillsTest {
         write("skills/c/SKILL.md", skill("-edge-", "Edge hyphens."));
         write("skills/d/SKILL.md", skill("x".repeat(65), "Too long."));
 
-        var result = Skills.fromDirectory(root.resolve("skills"), Skill.Source.USER);
+        var result = Skills.fromDirectory(root.resolve("skills"), ResourceSource.USER);
 
         assertThat(result.skills()).hasSize(4);
         assertThat(messages(result)).containsExactly(
@@ -73,7 +73,7 @@ class SkillsTest {
         write("skills/no-frontmatter/SKILL.md", "# No frontmatter\n");
         write("skills/long/SKILL.md", skill("long", "d".repeat(1025)));
 
-        var result = Skills.fromDirectory(root.resolve("skills"), Skill.Source.USER);
+        var result = Skills.fromDirectory(root.resolve("skills"), ResourceSource.USER);
 
         assertThat(result.skills()).extracting(Skill::name).containsExactly("long");
         assertThat(messages(result)).containsExactly(
@@ -84,7 +84,7 @@ class SkillsTest {
     void invalidYamlIsSkippedWithAWarningNamingTheLine() throws Exception {
         write("skills/invalid-yaml/SKILL.md", "---\nname: invalid-yaml\ndescription: [unclosed bracket\n---\n");
 
-        var result = Skills.fromDirectory(root.resolve("skills"), Skill.Source.USER);
+        var result = Skills.fromDirectory(root.resolve("skills"), ResourceSource.USER);
 
         assertThat(result.skills()).isEmpty();
         assertThat(messages(result)).singleElement().asString().contains("at line");
@@ -104,7 +104,7 @@ class SkillsTest {
                 ---
                 """);
 
-        var result = Skills.fromDirectory(root.resolve("skills"), Skill.Source.USER);
+        var result = Skills.fromDirectory(root.resolve("skills"), ResourceSource.USER);
 
         Skill skill = result.skills().getFirst();
         assertThat(skill.description()).contains("\n").contains("This is a multiline description.");
@@ -120,7 +120,7 @@ class SkillsTest {
         write("skills/.hidden/SKILL.md", skill("hidden", "Dot directories are skipped."));
         write("skills/node_modules/dep/SKILL.md", skill("dep", "Dependencies are skipped."));
 
-        var result = Skills.fromDirectory(root.resolve("skills"), Skill.Source.USER);
+        var result = Skills.fromDirectory(root.resolve("skills"), ResourceSource.USER);
 
         assertThat(result.skills()).extracting(Skill::name).containsExactly("child-skill", "root-skill");
     }
@@ -132,7 +132,7 @@ class SkillsTest {
         write("skills/broken.md", "---\ndescription: [oops\n---\n");
         write("skills/sub/deep.md", skill("deep", "Only SKILL.md counts below the top."));
 
-        var result = Skills.fromDirectory(root.resolve("skills"), Skill.Source.USER);
+        var result = Skills.fromDirectory(root.resolve("skills"), ResourceSource.USER);
 
         assertThat(result.skills()).extracting(Skill::name).containsExactly("standalone");
         assertThat(result.diagnostics()).isEmpty();
@@ -140,7 +140,7 @@ class SkillsTest {
 
     @Test
     void aMissingDirectoryHasNoSkills() {
-        var result = Skills.fromDirectory(root.resolve("nope"), Skill.Source.USER);
+        var result = Skills.fromDirectory(root.resolve("nope"), ResourceSource.USER);
 
         assertThat(result.skills()).isEmpty();
         assertThat(result.diagnostics()).isEmpty();
@@ -158,8 +158,8 @@ class SkillsTest {
         var result = Skills.load(cwd, agentDir, List.of("../elsewhere/calendar.md", "missing"), true);
 
         assertThat(result.skills()).extracting(Skill::name, Skill::description, Skill::source).containsExactly(
-                org.assertj.core.groups.Tuple.tuple("calendar", "Explicit.", Skill.Source.PATH),
-                org.assertj.core.groups.Tuple.tuple("user-only", "User only.", Skill.Source.USER));
+                org.assertj.core.groups.Tuple.tuple("calendar", "Explicit.", ResourceSource.PATH),
+                org.assertj.core.groups.Tuple.tuple("user-only", "User only.", ResourceSource.USER));
         assertThat(result.diagnostics()).containsExactly(
                 ResourceDiagnostic.warning("skill path does not exist", cwd.resolve("missing")),
                 new ResourceDiagnostic(Kind.COLLISION, "name \"calendar\" collision", project, explicit.normalize()),
@@ -197,9 +197,9 @@ class SkillsTest {
     @Test
     void formatsSkillsAsAgentSkillsXmlWithoutHiddenOnes() {
         var shown = new Skill("pdf-tools", "Read <PDF> & \"tables\" isn't hard.", Path.of("/s/pdf-tools/SKILL.md"),
-                Path.of("/s/pdf-tools"), Skill.Source.USER, false);
+                Path.of("/s/pdf-tools"), ResourceSource.USER, false);
         var hidden = new Skill("hidden", "Only by command.", Path.of("/s/hidden/SKILL.md"), Path.of("/s/hidden"),
-                Skill.Source.USER, true);
+                ResourceSource.USER, true);
 
         assertThat(Skills.formatForPrompt(List.of(shown, hidden), Skills.ReadTool.READ)).isEqualTo("""
                 The following skills provide specialized instructions for specific tasks.

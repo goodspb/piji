@@ -1,5 +1,6 @@
 package com.goodspb.piji.cli;
 
+import com.goodspb.piji.coding.resources.Prompt;
 import com.goodspb.piji.coding.resources.Skill;
 import com.goodspb.piji.coding.resources.SkillInvocation;
 import java.util.ArrayList;
@@ -48,7 +49,7 @@ final class Help {
             new String[] {"Ctrl+L", "Select model"},
             new String[] {"Ctrl+O", "Toggle tool output"},
             new String[] {"Ctrl+T", "Toggle thinking"},
-            new String[] {"Tab", "Complete commands, skills and model names"});
+            new String[] {"Tab", "Complete commands, prompts, skills and model names"});
 
     private Help() {}
 
@@ -75,18 +76,46 @@ final class Help {
     }
 
     /**
+     * Returns the prompt commands, for Tab completion; those that a built-in command shadows are left out.
+     *
+     * @param prompts the session's prompts
+     * @return {@code /name} for each prompt
+     */
+    static List<String> promptNames(List<Prompt> prompts) {
+        return visible(prompts).stream().map(prompt -> "/" + prompt.name()).toList();
+    }
+
+    /** The prompts a built-in command does not shadow: typing {@code /model} always runs the command. */
+    private static List<Prompt> visible(List<Prompt> prompts) {
+        List<String> builtIn = names();
+        return prompts.stream().filter(prompt -> !builtIn.contains("/" + prompt.name())).toList();
+    }
+
+    /**
      * Renders the help.
      *
      * @param theme the styles
      * @param skills the session's skills, listed as {@code /skill:name} commands with their descriptions
+     * @param prompts the session's prompts, listed as {@code /name} commands with their argument hints
      * @return the lines
      */
-    static List<String> lines(Theme theme, List<Skill> skills) {
+    static List<String> lines(Theme theme, List<Skill> skills, List<Prompt> prompts) {
         var lines = new ArrayList<String>();
         lines.add(theme.bold("Commands"));
         for (Command command : COMMANDS) {
             String usage = command.argument().isEmpty() ? command.name() : command.name() + " " + command.argument();
             lines.add("  " + theme.accent(pad(usage, 24)) + theme.muted(command.description()));
+        }
+        List<Prompt> shown = visible(prompts);
+        if (!shown.isEmpty()) {
+            lines.add("");
+            lines.add(theme.bold("Prompts"));
+            for (Prompt prompt : shown) {
+                String usage = prompt.argumentHint() == null ? "/" + prompt.name()
+                        : "/" + prompt.name() + " " + prompt.argumentHint();
+                String description = prompt.description().strip().lines().findFirst().orElse("");
+                lines.add("  " + theme.accent(pad(usage, 24)) + theme.muted(description));
+            }
         }
         if (!skills.isEmpty()) {
             lines.add("");

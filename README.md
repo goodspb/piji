@@ -59,6 +59,19 @@ name, description and path in the system prompt, and the model reads the file wh
 `/skill:<name> [request]` to run one explicitly. `--skill <path>` loads more; `--no-skills` skips the default
 directories.
 
+Prompts are reusable messages: `~/.piji/prompts/review.md` or `.piji/prompts/review.md` becomes the `/review`
+command, which sends the file's text with the arguments filled in (`$1`, `$@`, `${1:-default}`). An optional
+`description` and `argument-hint` in the frontmatter show in `/help`. Unlike skills, prompts are not shown to the
+model. `--prompt <path>` loads more; `--no-prompts` skips the default directories.
+
+```markdown
+---
+description: Review staged changes
+argument-hint: "[focus]"
+---
+Review the staged changes. Focus on ${1:-correctness and error handling}.
+```
+
 When the conversation nears the model's context window, piji summarizes the older part and keeps the recent
 messages, as Pi does; `/compact` does it on demand. Tune it in `~/.piji/settings.json` or `.piji/settings.json`:
 
@@ -74,7 +87,7 @@ piji is library-first. The CLI sits on top of three modules you can use on their
 |---|---|
 | `piji-ai` | Streaming LLM API: messages, providers (Anthropic, OpenAI-compatible), model registry, tool schemas |
 | `piji-agent` | The agent loop: tool calls, steering and follow-up messages, abort, events |
-| `piji-coding-agent` | Coding tools, system prompt, context files, skills, settings, sessions and compaction |
+| `piji-coding-agent` | Coding tools, system prompt, context files, skills, prompts, settings, sessions and compaction |
 
 [`examples/minimal-agent`](examples/minimal-agent) shows a hand-written agent loop on `piji-ai`. The libraries
 are not published to Maven Central yet.

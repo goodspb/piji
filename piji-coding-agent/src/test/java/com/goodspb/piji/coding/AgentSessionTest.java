@@ -33,6 +33,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import com.goodspb.piji.coding.resources.Prompt;
+import com.goodspb.piji.coding.resources.ResourceSource;
 import com.goodspb.piji.coding.resources.Skill;
 import com.goodspb.piji.coding.resources.SkillInvocation;
 import org.junit.jupiter.api.Test;
@@ -81,7 +83,7 @@ class AgentSessionTest {
         Path file = dir.resolve(".piji/skills/haiku/SKILL.md");
         Files.createDirectories(file.getParent());
         Files.writeString(file, "---\nname: haiku\ndescription: Write a haiku.\n---\nThree lines.\n");
-        var skill = new Skill("haiku", "Write a haiku.", file, file.getParent(), Skill.Source.PROJECT, false);
+        var skill = new Skill("haiku", "Write a haiku.", file, file.getParent(), ResourceSource.PROJECT, false);
         var session = AgentSession.create(SessionOptions.builder(FauxProvider.SCRIPTED)
                 .ai(PijiAi.builder().provider(faux).build())
                 .cwd(dir)
@@ -113,6 +115,34 @@ class AgentSessionTest {
         assertThat(session.prompt("/skill:haiku")).failsWithin(java.time.Duration.ofSeconds(5))
                 .withThrowableThat().withMessageContaining("Could not read skill " + file);
         assertThat(requests).hasSize(2);
+    }
+
+    @Test
+    void promptCommandsAreExpandedButNotShownToTheModel() {
+        var review = new Prompt("review", "Review", "[focus]", "Review the code. Focus: ${1:-bugs}.",
+                dir.resolve("review.md"), ResourceSource.PROJECT);
+        var session = AgentSession.create(SessionOptions.builder(FauxProvider.SCRIPTED)
+                .ai(PijiAi.builder().provider(faux).build())
+                .cwd(dir)
+                .prompts(List.of(review))
+                .build());
+        faux.enqueue((context, model) -> {
+            requests.add(context);
+            session.steer("/review \"error handling\"");
+            return FauxProvider.reply(StopReason.TOOL_USE, FauxProvider.toolCall("read",
+                    JSON.createObjectNode().put("path", "missing.txt")));
+        });
+        enqueue(FauxProvider.text("done"));
+
+        session.prompt("/review").join();
+
+        assertThat(session.prompts()).containsExactly(review);
+        assertThat(session.systemPrompt()).doesNotContain("review");
+        List<String> users = AgentMessage.llmMessages(session.state().messages()).stream()
+                .filter(UserMessage.class::isInstance)
+                .map(m -> ((TextContent) ((UserMessage) m).content().getFirst()).text())
+                .toList();
+        assertThat(users).containsExactly("Review the code. Focus: bugs.", "Review the code. Focus: error handling.");
     }
 
     @Test

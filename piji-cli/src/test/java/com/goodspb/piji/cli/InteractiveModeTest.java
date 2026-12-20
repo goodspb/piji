@@ -450,6 +450,30 @@ class InteractiveModeTest {
                 .contains("Three lines.\n</skill>\n\nabout Java");
     }
 
+    @Test
+    void promptsAreListedInHelpAndExpandWhenTyped() throws Exception {
+        Path prompts = cwd.resolve(".piji/prompts");
+        Files.createDirectories(prompts);
+        Files.writeString(prompts.resolve("review.md"), "---\nargument-hint: \"[focus]\"\n---\n"
+                + "Review the staged changes. Focus: ${1:-bugs}.\n");
+        Files.writeString(prompts.resolve("help.md"), "A prompt shadowed by the built-in /help.\n");
+        CompletableFuture<Integer> code = start("--model", "faux/faux-1");
+        await(() -> output().contains("Esc abort"));
+        keyboard.type("/help\n");
+        await(() -> output().contains("Show commands and keyboard shortcuts"));
+        reply("Reviewed.");
+        keyboard.type("/review security\n");
+        await(() -> statusCount() == 1);
+        keyboard.type("/quit\n");
+
+        assertThat(code.get()).isZero();
+        String output = output();
+        assertThat(output).containsPattern("Prompts\n  /review \\[focus] +Review the staged changes. Focus: \\$\\{1:-bugs}.\n")
+                .doesNotContain("A prompt shadowed");
+        assertThat(userText(requests.getFirst().messages().getLast()))
+                .isEqualTo("Review the staged changes. Focus: security.");
+    }
+
     /** Keys typed by the test; reads block until there are some, and {@link #close()} ends the input. */
     private static final class Keyboard extends InputStream {
 

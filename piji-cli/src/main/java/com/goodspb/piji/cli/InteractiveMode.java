@@ -114,6 +114,8 @@ final class InteractiveMode implements SessionCommands.Host {
                 .completer((lineReader, line, candidates) -> {
                     if (line.wordIndex() == 0 && line.word().startsWith("/")) {
                         Help.names().forEach(command -> candidates.add(new Candidate(command)));
+                        Help.promptNames(this.session.prompts())
+                                .forEach(command -> candidates.add(new Candidate(command)));
                         Help.skillNames(this.session.skills())
                                 .forEach(command -> candidates.add(new Candidate(command)));
                     } else if (line.wordIndex() == 1 && line.words().getFirst().equals(MODEL_COMMAND)) {
@@ -226,7 +228,7 @@ final class InteractiveMode implements SessionCommands.Host {
             return true;
         }
         if (text.equals("/help")) {
-            Help.lines(options.theme(), session.skills()).forEach(reader::printAbove);
+            Help.lines(options.theme(), session.skills(), session.prompts()).forEach(reader::printAbove);
             return true;
         }
         return commands.handle(text);

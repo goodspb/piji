@@ -10,6 +10,7 @@ import com.goodspb.piji.ai.SystemMessage;
 import com.goodspb.piji.ai.Transcripts;
 import com.goodspb.piji.ai.provider.FauxProvider;
 import com.goodspb.piji.ai.schema.Schema;
+import com.goodspb.piji.coding.resources.ResourceSource;
 import com.goodspb.piji.coding.resources.Skill;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -155,7 +156,7 @@ class SystemPromptTest {
     @Test
     void skillsComeAfterProjectContextOnlyWhenAToolCanReadThem() {
         var skill = new Skill("demo", "A demo.", Path.of("/s/demo/SKILL.md"), Path.of("/s/demo"),
-                Skill.Source.PROJECT, false);
+                ResourceSource.PROJECT, false);
         var prompt = SystemPrompt.of(CWD).withSkills(List.of(skill)).withModel(FauxProvider.SCRIPTED)
                 .withContextFiles(List.of(new SystemPrompt.ContextFile("/work/project/AGENTS.md", "Use tabs.")));
 

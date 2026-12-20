@@ -23,6 +23,8 @@ import com.goodspb.piji.ai.UserContent;
 import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.coding.compaction.CompactionException;
 import com.goodspb.piji.coding.compaction.Compactor;
+import com.goodspb.piji.coding.resources.Prompt;
+import com.goodspb.piji.coding.resources.Prompts;
 import com.goodspb.piji.coding.resources.Skill;
 import com.goodspb.piji.coding.resources.SkillInvocation;
 import com.goodspb.piji.coding.session.SessionContext;
@@ -68,6 +70,7 @@ public final class AgentSession {
     private final SystemPrompt prompt;
     private final SessionManager sessions;
     private final SessionCompactor compactor;
+    private final List<Prompt> prompts;
     private @Nullable CompletableFuture<?> operation;
     private boolean abortRequested;
     private volatile @Nullable AssistantMessage lastAssistant;
@@ -79,6 +82,7 @@ public final class AgentSession {
         this.agent = new Agent(withCompaction);
         this.prompt = prompt;
         this.sessions = options.sessionManager();
+        this.prompts = options.prompts();
         this.compactor = new SessionCompactor(agent, withCompaction, sessions, options.compaction());
     }
 
@@ -142,8 +146,9 @@ public final class AgentSession {
     }
 
     /**
-     * Starts a run with a user message holding text and images. A {@code /skill:name [request]} command is
-     * expanded first, as described on {@link SkillInvocation#expand}.
+     * Starts a run with a user message holding text and images. Commands are expanded first, as Pi does: a
+     * {@code /skill:name [request]} command as described on {@link SkillInvocation#expand}, then a
+     * {@code /name [args]} prompt as described on {@link Prompts#expand}.
      *
      * @param text the message text
      * @param images images to attach after the text
@@ -153,7 +158,7 @@ public final class AgentSession {
     public CompletableFuture<Void> prompt(String text, List<ImageContent> images) {
         String expanded;
         try {
-            expanded = SkillInvocation.expand(text, prompt.skills());
+            expanded = expand(text);
         } catch (UncheckedIOException e) {
             return CompletableFuture.failedFuture(e);
         }
@@ -206,25 +211,38 @@ public final class AgentSession {
     }
 
     /**
-     * Queues a message to be delivered after the current tool calls finish. A skill command is expanded, as in
-     * {@link #prompt(String, List)}.
+     * Queues a message to be delivered after the current tool calls finish. Skill and prompt commands are
+     * expanded, as in {@link #prompt(String, List)}.
      *
      * @param text the message text
      * @throws UncheckedIOException if a skill command's file cannot be read
      */
     public void steer(String text) {
-        agent.steer(SkillInvocation.expand(text, prompt.skills()));
+        agent.steer(expand(text));
     }
 
     /**
-     * Queues a message to be delivered when the run would otherwise stop. A skill command is expanded, as in
-     * {@link #prompt(String, List)}.
+     * Queues a message to be delivered when the run would otherwise stop. Skill and prompt commands are
+     * expanded, as in {@link #prompt(String, List)}.
      *
      * @param text the message text
      * @throws UncheckedIOException if a skill command's file cannot be read
      */
     public void followUp(String text) {
-        agent.followUp(SkillInvocation.expand(text, prompt.skills()));
+        agent.followUp(expand(text));
+    }
+
+    /**
+     * Returns the prompts, run with {@code /name [args]}.
+     *
+     * @return the prompts
+     */
+    public List<Prompt> prompts() {
+        return prompts;
+    }
+
+    private String expand(String text) {
+        return Prompts.expand(SkillInvocation.expand(text, prompt.skills()), prompts);
     }
 
     /**

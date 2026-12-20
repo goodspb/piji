@@ -85,17 +85,17 @@ public final class Skills {
             if (!Files.exists(path)) {
                 collector.diagnostics.add(ResourceDiagnostic.warning("skill path does not exist", path));
             } else if (Files.isDirectory(path)) {
-                collector.add(fromDirectory(path, Skill.Source.PATH));
+                collector.add(fromDirectory(path, ResourceSource.PATH));
             } else if (Files.isRegularFile(path) && path.toString().endsWith(".md")) {
-                collector.add(fromFile(path, Skill.Source.PATH));
+                collector.add(fromFile(path, ResourceSource.PATH));
             } else {
                 collector.diagnostics.add(ResourceDiagnostic.warning("skill path is not a markdown file", path));
             }
         }
         if (includeDefaults) {
             Path workDir = cwd.toAbsolutePath().normalize();
-            collector.add(fromDirectory(workDir.resolve(".piji").resolve("skills"), Skill.Source.PROJECT));
-            collector.add(fromDirectory(agentDir.toAbsolutePath().normalize().resolve("skills"), Skill.Source.USER));
+            collector.add(fromDirectory(workDir.resolve(".piji").resolve("skills"), ResourceSource.PROJECT));
+            collector.add(fromDirectory(agentDir.toAbsolutePath().normalize().resolve("skills"), ResourceSource.USER));
         }
         return collector.result();
     }
@@ -107,7 +107,7 @@ public final class Skills {
      * @param source where the skills count as found
      * @return the skills, sorted by path, and the problems
      */
-    public static LoadResult fromDirectory(Path dir, Skill.Source source) {
+    public static LoadResult fromDirectory(Path dir, ResourceSource source) {
         var skills = new ArrayList<Skill>();
         var diagnostics = new ArrayList<ResourceDiagnostic>();
         if (Files.isDirectory(dir)) {
@@ -116,7 +116,7 @@ public final class Skills {
         return new LoadResult(skills, diagnostics);
     }
 
-    private static void scan(Path dir, Skill.Source source, boolean root, List<Skill> skills,
+    private static void scan(Path dir, ResourceSource source, boolean root, List<Skill> skills,
             List<ResourceDiagnostic> diagnostics) {
         Path skillFile = dir.resolve(SKILL_FILE);
         if (Files.isRegularFile(skillFile)) {
@@ -155,7 +155,7 @@ public final class Skills {
      * @param source where the skill counts as found
      * @return the skill, if any, and the problems
      */
-    public static LoadResult fromFile(Path file, Skill.Source source) {
+    public static LoadResult fromFile(Path file, ResourceSource source) {
         Path absolute = file.toAbsolutePath().normalize();
         boolean declared = absolute.getFileName().toString().equals(SKILL_FILE);
         var diagnostics = new ArrayList<ResourceDiagnostic>();

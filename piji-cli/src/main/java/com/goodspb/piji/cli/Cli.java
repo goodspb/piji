@@ -13,6 +13,8 @@ import com.goodspb.piji.coding.ContextFiles;
 import com.goodspb.piji.coding.FileArguments;
 import com.goodspb.piji.coding.SessionOptions;
 import com.goodspb.piji.coding.Settings;
+import com.goodspb.piji.coding.resources.Prompt;
+import com.goodspb.piji.coding.resources.Prompts;
 import com.goodspb.piji.coding.resources.Skill;
 import com.goodspb.piji.coding.resources.Skills;
 import com.goodspb.piji.coding.session.SessionContext;
@@ -235,6 +237,7 @@ final class Cli {
                 .contextFiles(args.noContextFiles() ? List.of()
                         : ContextFiles.load(environment.cwd(), config.agentDir(), config.warn()))
                 .skills(skills(args, config))
+                .prompts(prompts(args, config))
                 .sessionManager(sessions)
                 .compaction(settings.compaction())
                 .build();
@@ -248,6 +251,17 @@ final class Cli {
         Skills.LoadResult result = Skills.load(environment.cwd(), config.agentDir(), args.skills(), !args.noSkills());
         result.diagnostics().forEach(diagnostic -> config.warn().accept(diagnostic.format("Skill")));
         return result.skills();
+    }
+
+    /** Like {@link #skills}: {@code --prompt} paths first, then the default directories unless {@code --no-prompts}. */
+    private List<Prompt> prompts(CliArgs args, Config config) {
+        if (args.noPrompts() && args.prompts().isEmpty()) {
+            return List.of();
+        }
+        Prompts.LoadResult result = Prompts.load(environment.cwd(), config.agentDir(), args.prompts(),
+                !args.noPrompts());
+        result.diagnostics().forEach(diagnostic -> config.warn().accept(diagnostic.format("Prompt")));
+        return result.prompts();
     }
 
     /**

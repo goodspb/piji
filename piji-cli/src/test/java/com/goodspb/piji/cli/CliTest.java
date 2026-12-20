@@ -8,15 +8,16 @@ import com.goodspb.piji.ai.AssistantEventStream;
 import com.goodspb.piji.ai.AssistantMessage;
 import com.goodspb.piji.ai.Context;
 import com.goodspb.piji.ai.ImageContent;
+import com.goodspb.piji.ai.Message;
 import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.ModelRegistry;
 import com.goodspb.piji.ai.PijiAi;
 import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.StreamOptions;
 import com.goodspb.piji.ai.SystemMessage;
+import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.ai.Tool;
 import com.goodspb.piji.ai.Transcripts;
-import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.ai.provider.FauxProvider;
@@ -439,6 +440,41 @@ class CliTest {
         String without = Transcripts.systemText(
                 Transcripts.currentSystemMessage(requests.get(1).messages()).orElseThrow());
         assertThat(without).contains("<name>extra</name>").doesNotContain("project-skill");
+    }
+
+    @Test
+    void promptsExpandInPrintModeAndNoPromptsKeepsOnlyExplicitOnes() throws Exception {
+        writeFile(cwd.resolve(".piji/prompts/review.md"), """
+                ---
+                description: Review the code
+                argument-hint: "[focus]"
+                ---
+                Review the code. Focus: ${1:-bugs}.""");
+        writeFile(home.resolve(".piji/prompts/broken.md"), "---\ndescription: [oops\n---\n");
+        writeFile(cwd.resolve("extra/fix.md"), "Fix $@ now.");
+        enqueue(FauxProvider.text("one"));
+        enqueue(FauxProvider.text("two"));
+        enqueue(FauxProvider.text("three"));
+
+        assertThat(run("-p", "--prompt", "extra/fix.md", "--model", "faux/faux-1", "/review \"error handling\""))
+                .isZero();
+        assertThat(run("-p", "--prompt", "extra", "--model", "faux/faux-1", "/fix the \"login bug\""))
+                .isZero();
+        assertThat(run("-p", "-np", "--model", "faux/faux-1", "/review")).isZero();
+
+        assertThat(lastUserText(0)).isEqualTo("Review the code. Focus: error handling.");
+        assertThat(lastUserText(1)).isEqualTo("Fix the login bug now.");
+        assertThat(lastUserText(2)).isEqualTo("/review");
+        assertThat(Transcripts.systemText(Transcripts.currentSystemMessage(requests.get(0).messages()).orElseThrow()))
+                .doesNotContain("Review the code");
+        assertThat(err()).contains("Warning: Prompt " + home.resolve(".piji/prompts/broken.md")
+                + ": expected ',' or ']', but got <stream end> at line 1");
+    }
+
+    private String lastUserText(int request) {
+        Message last = requests.get(request).messages().getLast();
+        return last instanceof UserMessage user && user.content().getFirst() instanceof TextContent text
+                ? text.text() : "";
     }
 
     @Test
