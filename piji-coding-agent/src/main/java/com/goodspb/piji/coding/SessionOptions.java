@@ -7,6 +7,7 @@ import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.PijiAi;
 import com.goodspb.piji.ai.StreamOptions;
 import com.goodspb.piji.ai.ThinkingLevel;
+import com.goodspb.piji.coding.compaction.CompactionSettings;
 import com.goodspb.piji.coding.session.SessionManager;
 import java.nio.file.Path;
 import java.util.List;
@@ -23,13 +24,15 @@ import org.jspecify.annotations.Nullable;
  * @param contextFiles project instructions shown in the {@code project_context} section, such as those found by
  *     {@link ContextFiles#load}
  * @param sessionManager where the conversation is kept; a session that already holds messages is continued
+ * @param compaction when the context is compacted automatically, and how much of it is kept
  */
 public record SessionOptions(
         AgentOptions agent,
         @Nullable String customPrompt,
         String appendSystemPrompt,
         List<SystemPrompt.ContextFile> contextFiles,
-        SessionManager sessionManager) {
+        SessionManager sessionManager,
+        CompactionSettings compaction) {
 
     /**
      * Checks the arguments.
@@ -39,11 +42,13 @@ public record SessionOptions(
      * @param appendSystemPrompt addendum text
      * @param contextFiles project instructions
      * @param sessionManager the session store
+     * @param compaction the compaction settings
      */
     public SessionOptions {
         Objects.requireNonNull(agent, "agent");
         Objects.requireNonNull(sessionManager, "sessionManager");
         Objects.requireNonNull(appendSystemPrompt, "appendSystemPrompt");
+        Objects.requireNonNull(compaction, "compaction");
         contextFiles = List.copyOf(contextFiles);
     }
 
@@ -65,6 +70,7 @@ public record SessionOptions(
         private String appendSystemPrompt = "";
         private List<SystemPrompt.ContextFile> contextFiles = List.of();
         private @Nullable SessionManager sessionManager;
+        private CompactionSettings compaction = CompactionSettings.DEFAULT;
 
         private Builder(Model model) {
             this.agent = AgentOptions.builder(model).tools(CodingTools.defaults())
@@ -183,6 +189,18 @@ public record SessionOptions(
         }
 
         /**
+         * Sets the compaction settings, such as those read from {@code settings.json}. Default:
+         * {@link CompactionSettings#DEFAULT}.
+         *
+         * @param compaction the settings
+         * @return this builder
+         */
+        public Builder compaction(CompactionSettings compaction) {
+            this.compaction = Objects.requireNonNull(compaction, "compaction");
+            return this;
+        }
+
+        /**
          * Builds the options.
          *
          * @return the options
@@ -191,7 +209,7 @@ public record SessionOptions(
         public SessionOptions build() {
             AgentOptions built = agent.build();
             SessionManager sessions = sessionManager != null ? sessionManager : SessionManager.inMemory(built.cwd());
-            return new SessionOptions(built, customPrompt, appendSystemPrompt, contextFiles, sessions);
+            return new SessionOptions(built, customPrompt, appendSystemPrompt, contextFiles, sessions, compaction);
         }
     }
 }

@@ -2,10 +2,13 @@ package com.goodspb.piji.coding;
 
 import com.goodspb.piji.agent.Agent;
 import com.goodspb.piji.agent.AgentEvent;
+import com.goodspb.piji.agent.AgentContext;
 import com.goodspb.piji.agent.AgentMessage;
+import com.goodspb.piji.agent.AgentOptions;
 import com.goodspb.piji.agent.AgentState;
 import com.goodspb.piji.agent.AgentTool;
 import com.goodspb.piji.agent.LlmMessage;
+import com.goodspb.piji.agent.PrepareNextTurn;
 import com.goodspb.piji.agent.QueuedMessages;
 import com.goodspb.piji.agent.Subscription;
 import com.goodspb.piji.ai.AssistantMessage;
@@ -18,6 +21,8 @@ import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.ai.Transcripts;
 import com.goodspb.piji.ai.UserContent;
 import com.goodspb.piji.ai.UserMessage;
+import com.goodspb.piji.coding.compaction.CompactionException;
+import com.goodspb.piji.coding.compaction.Compactor;
 import com.goodspb.piji.coding.session.SessionContext;
 import com.goodspb.piji.coding.session.SessionContext.ModelRef;
 import com.goodspb.piji.coding.session.SessionEntry;
@@ -29,7 +34,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.SequencedMap;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 
@@ -44,17 +51,32 @@ import org.jspecify.annotations.Nullable;
  * <p>Every message the agent finishes is appended to the session manager, and so are model and thinking level
  * changes, as Pi does. A session manager that already holds messages is continued from its current branch;
  * the next prompt then patches whatever prompt sections differ from the recorded ones.
+ *
+ * <p>The context is compacted as Pi does: before a prompt and between turns when it has grown past the model's
+ * window minus {@code reserveTokens}, after a run whose response overflowed it (retrying the turn once), and on
+ * {@link #compact}. A prompt's future completes only after that recovery, so a UI can treat it as one run.
  */
 public final class AgentSession {
+
+    private static final String BUSY = "Agent is already processing a prompt. Use steer() or followUp() to queue "
+            + "messages, or wait for completion.";
 
     private final Agent agent;
     private final SystemPrompt prompt;
     private final SessionManager sessions;
+    private final SessionCompactor compactor;
+    private @Nullable CompletableFuture<?> operation;
+    private boolean abortRequested;
+    private volatile @Nullable AssistantMessage lastAssistant;
 
-    private AgentSession(Agent agent, SystemPrompt prompt, SessionManager sessions) {
-        this.agent = agent;
+    private AgentSession(AgentOptions agentOptions, SystemPrompt prompt, SessionOptions options) {
+        PrepareNextTurn next = agentOptions.prepareNextTurn();
+        AgentOptions withCompaction = agentOptions.toBuilder().prepareNextTurn(turn -> prepareNextTurn(turn, next))
+                .build();
+        this.agent = new Agent(withCompaction);
         this.prompt = prompt;
-        this.sessions = sessions;
+        this.sessions = options.sessionManager();
+        this.compactor = new SessionCompactor(agent, withCompaction, sessions, options.compaction());
     }
 
     /**
@@ -65,12 +87,13 @@ public final class AgentSession {
      */
     public static AgentSession create(SessionOptions options) {
         var agentOptions = options.agent().toBuilder().systemPrompt(null).build();
-        var agent = new Agent(agentOptions);
         var prompt = SystemPrompt.of(agentOptions.cwd())
                 .withTools(agentOptions.tools())
                 .withCustomPrompt(options.customPrompt())
                 .withAppendSystemPrompt(options.appendSystemPrompt())
                 .withContextFiles(options.contextFiles());
+        var session = new AgentSession(agentOptions, prompt, options);
+        Agent agent = session.agent;
         SessionManager sessions = options.sessionManager();
         SessionContext restored = sessions.buildContext();
         Model model = agentOptions.model();
@@ -100,7 +123,6 @@ public final class AgentSession {
                 sessions.appendThinkingLevelChange(thinking);
             }
         }
-        var session = new AgentSession(agent, prompt, sessions);
         agent.subscribe(session::persist);
         return session;
     }
@@ -126,10 +148,49 @@ public final class AgentSession {
         var content = new ArrayList<UserContent>();
         content.add(new TextContent(text));
         content.addAll(images);
-        var batch = new ArrayList<AgentMessage>();
-        promptUpdate().ifPresent(batch::add);
-        batch.add(AgentMessage.of(new UserMessage(content, Instant.now())));
-        return agent.prompt(batch);
+        var user = AgentMessage.of(new UserMessage(content, Instant.now()));
+        return start(() -> {
+            // As Pi's _prepareRun: an aborted or failed last response is checked too.
+            lastAssistantMessage().ifPresent(message -> compactor.check(message, false));
+            var batch = new ArrayList<AgentMessage>();
+            promptUpdate().ifPresent(batch::add);
+            batch.add(user);
+            runToCompletion(() -> agent.prompt(batch));
+            return null;
+        });
+    }
+
+    /**
+     * Compacts the context now, as Pi's {@code compact}: the current run is aborted first, and the compaction
+     * runs whatever the settings say.
+     *
+     * @param customInstructions what the summary should focus on, or {@code null}
+     * @return the summary written
+     * @throws CompactionException if there is nothing to compact, or the summary failed or was cancelled
+     */
+    public Compactor.Result compact(@Nullable String customInstructions) {
+        abort();
+        waitForIdle();
+        return join(start(() -> compactor.compact(customInstructions)));
+    }
+
+    /**
+     * Returns whether a compaction is running.
+     *
+     * @return {@code true} while a summary is being written
+     */
+    public boolean isCompacting() {
+        return compactor.isCompacting();
+    }
+
+    /**
+     * Adds a listener for compactions, manual and automatic.
+     *
+     * @param listener called on the thread that compacts
+     * @return closes the subscription
+     */
+    public Subscription subscribeCompaction(Consumer<CompactionEvent> listener) {
+        return compactor.subscribe(listener);
     }
 
     /**
@@ -150,13 +211,24 @@ public final class AgentSession {
         agent.followUp(text);
     }
 
-    /** Aborts the current run, if any. */
+    /** Aborts the current run and compaction, if any; a run aborted this way is not continued. */
     public void abort() {
+        synchronized (this) {
+            abortRequested = true;
+        }
         agent.abort();
+        compactor.abort();
     }
 
-    /** Blocks until no run is active. */
+    /** Blocks until no run or compaction is active. */
     public void waitForIdle() {
+        CompletableFuture<?> current;
+        synchronized (this) {
+            current = operation;
+        }
+        if (current != null) {
+            current.handle((ignored, error) -> null).join();
+        }
         agent.waitForIdle();
     }
 
@@ -374,6 +446,10 @@ public final class AgentSession {
      * custom messages as custom message entries. Summaries have their own entries, written where they are made.
      */
     private void persist(AgentEvent event) {
+        compactor.onEvent(event);
+        if (event instanceof AgentEvent.MessageEnd(LlmMessage(AssistantMessage assistant))) {
+            lastAssistant = assistant;
+        }
         if (event instanceof AgentEvent.MessageEnd(AgentMessage message)) {
             switch (message) {
                 case LlmMessage llm -> sessions.appendMessage(llm);
@@ -381,6 +457,87 @@ public final class AgentSession {
                         custom.customType(), custom.content(), custom.display(), custom.details());
                 default -> { }
             }
+        }
+    }
+
+    /** Runs an operation on a thread of its own; one at a time, as the agent runs one prompt at a time. */
+    private synchronized <T> CompletableFuture<T> start(Supplier<T> body) {
+        if (operation != null && !operation.isDone() || agent.state().isStreaming()) {
+            return CompletableFuture.failedFuture(new IllegalStateException(BUSY));
+        }
+        abortRequested = false;
+        var future = new CompletableFuture<T>();
+        operation = future;
+        Thread.ofVirtual().name("piji-session").start(() -> {
+            try {
+                future.complete(body.get());
+            } catch (RuntimeException | Error e) {
+                future.completeExceptionally(e);
+            }
+        });
+        return future;
+    }
+
+    /**
+     * Runs the agent, then continues it while Pi's post-run handling asks to: after an overflow compaction that
+     * retries the turn, or for messages queued after the loop finished.
+     */
+    private void runToCompletion(Supplier<CompletableFuture<Void>> run) {
+        Supplier<CompletableFuture<Void>> next = run;
+        while (true) {
+            CompletableFuture<Void> future;
+            synchronized (this) {
+                if (abortRequested) {
+                    return;
+                }
+                lastAssistant = null;
+                future = next.get();
+            }
+            join(future);
+            AssistantMessage message = lastAssistant;
+            boolean again = message != null && compactor.check(message, true) || agent.hasQueuedMessages();
+            synchronized (this) {
+                if (!again || abortRequested) {
+                    return;
+                }
+            }
+            next = agent::continueRun;
+        }
+    }
+
+    /** Pi's {@code prepareNextTurn} wrapper: compact first, then let the caller's hook see the new context. */
+    private PrepareNextTurn.@Nullable Update prepareNextTurn(PrepareNextTurn.Turn turn, PrepareNextTurn next) {
+        List<AgentMessage> compacted = compactor.beforeNextTurn();
+        if (compacted == null) {
+            return next.prepare(turn);
+        }
+        var replaced = new PrepareNextTurn.Turn(turn.message(), turn.toolResults(),
+                new AgentContext(compacted, turn.context().tools()), turn.newMessages());
+        PrepareNextTurn.Update update = next.prepare(replaced);
+        if (update == null) {
+            return new PrepareNextTurn.Update(compacted, null, null, null);
+        }
+        return new PrepareNextTurn.Update(update.messages() != null ? update.messages() : compacted,
+                update.append(), update.model(), update.thinking());
+    }
+
+    private Optional<AssistantMessage> lastAssistantMessage() {
+        for (AgentMessage message : agent.state().messages().reversed()) {
+            if (message instanceof LlmMessage llm && llm.message() instanceof AssistantMessage assistant) {
+                return Optional.of(assistant);
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static <T> T join(CompletableFuture<T> future) {
+        try {
+            return future.join();
+        } catch (CompletionException e) {
+            if (e.getCause() instanceof RuntimeException cause) {
+                throw cause;
+            }
+            throw e;
         }
     }
 

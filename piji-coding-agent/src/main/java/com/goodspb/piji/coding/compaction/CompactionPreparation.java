@@ -94,10 +94,17 @@ public record CompactionPreparation(
     }
 
     /**
-     * The context size before compaction. The newest response's usage measures it only if that response came
-     * after the last compaction; otherwise every message is estimated, with the current system message, as
-     * Pi's {@code estimateProjectedContextTokens} does.
+     * The size of a branch's context, Pi's {@code estimateProjectedContextTokens}. The newest response's usage
+     * measures it only if that response came after the last compaction; otherwise every message is estimated,
+     * with the current system message.
+     *
+     * @param path the branch, from the root down to the leaf
+     * @return the estimated context tokens
      */
+    public static long contextTokens(List<SessionEntry> path) {
+        return tokensBefore(path, SessionContexts.contextEntries(path));
+    }
+
     private static long tokensBefore(List<SessionEntry> path, List<SessionEntry> entries) {
         var messages = new ArrayList<AgentMessage>();
         var sources = new ArrayList<SessionEntry>();
