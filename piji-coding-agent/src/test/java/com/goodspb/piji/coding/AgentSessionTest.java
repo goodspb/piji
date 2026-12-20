@@ -33,6 +33,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import com.goodspb.piji.coding.resources.Skill;
+import com.goodspb.piji.coding.resources.SkillInvocation;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -72,6 +74,45 @@ class AgentSessionTest {
                 .filter(SystemMessage.class::isInstance)
                 .map(SystemMessage.class::cast)
                 .toList();
+    }
+
+    @Test
+    void skillCommandsAreExpandedInPromptsAndQueuedMessages() throws Exception {
+        Path file = dir.resolve(".piji/skills/haiku/SKILL.md");
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "---\nname: haiku\ndescription: Write a haiku.\n---\nThree lines.\n");
+        var skill = new Skill("haiku", "Write a haiku.", file, file.getParent(), Skill.Source.PROJECT, false);
+        var session = AgentSession.create(SessionOptions.builder(FauxProvider.SCRIPTED)
+                .ai(PijiAi.builder().provider(faux).build())
+                .cwd(dir)
+                .skills(List.of(skill))
+                .build());
+        faux.enqueue((context, model) -> {
+            requests.add(context);
+            session.followUp("/skill:haiku again");
+            return FauxProvider.text("one");
+        });
+        enqueue(FauxProvider.text("two"));
+
+        session.prompt("/skill:haiku about Java").join();
+
+        assertThat(session.skills()).containsExactly(skill);
+        assertThat(session.systemPrompt()).contains("<name>haiku</name>");
+        List<String> users = AgentMessage.llmMessages(session.state().messages()).stream()
+                .filter(UserMessage.class::isInstance)
+                .map(m -> ((TextContent) ((UserMessage) m).content().getFirst()).text())
+                .toList();
+        assertThat(users).hasSize(2);
+        assertThat(SkillInvocation.parse(users.get(0))).get().extracting(SkillInvocation::userMessage)
+                .isEqualTo("about Java");
+        assertThat(users.get(0)).contains("Three lines.");
+        assertThat(SkillInvocation.parse(users.get(1))).get().extracting(SkillInvocation::userMessage)
+                .isEqualTo("again");
+
+        Files.delete(file);
+        assertThat(session.prompt("/skill:haiku")).failsWithin(java.time.Duration.ofSeconds(5))
+                .withThrowableThat().withMessageContaining("Could not read skill " + file);
+        assertThat(requests).hasSize(2);
     }
 
     @Test

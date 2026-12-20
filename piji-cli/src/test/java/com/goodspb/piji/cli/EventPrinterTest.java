@@ -130,6 +130,34 @@ class EventPrinterTest {
         assertThat(lines).containsExactly("working", "", "> steer", "  more");
     }
 
+    private static final String SKILL_MESSAGE = "<skill name=\"haiku\" location=\"/s/haiku/SKILL.md\">\n"
+            + "References are relative to /s/haiku.\n\nThree *lines*.\n</skill>";
+
+    @Test
+    void aSkillCommandShowsTheCollapsedSkillBlockThatCtrlOExpands() {
+        printer.accept(new AgentEvent.AgentStart());
+        printer.accept(new AgentEvent.MessageStart(new LlmMessage(UserMessage.of(SKILL_MESSAGE + "\n\nabout Java"))));
+        text("done\n");
+        printer.accept(new AgentEvent.MessageStart(new LlmMessage(UserMessage.of(SKILL_MESSAGE + "\n\nagain"))));
+        printer.toggleTools();
+
+        assertThat(lines).containsExactly("[skill] haiku (Ctrl+O to expand)", "", "done", "",
+                "[skill] haiku (Ctrl+O to expand)", "", "> again", "Tool output: expanded", "[skill]", "haiku",
+                "", "References are relative to /s/haiku.", "", "Three lines.");
+    }
+
+    @Test
+    void replayShowsASkillBlockThenTheRequest() {
+        printer.replay(List.of(
+                AgentMessage.of(new UserMessage(List.of(new TextContent(SKILL_MESSAGE + "\n\nabout Java")),
+                        Instant.EPOCH)),
+                AgentMessage.of(message(StopReason.STOP, null, List.of(new TextContent("A haiku.")))),
+                AgentMessage.of(new UserMessage(List.of(new TextContent(SKILL_MESSAGE)), Instant.EPOCH))));
+
+        assertThat(lines).containsExactly("[skill] haiku (Ctrl+O to expand)", "", "> about Java", "A haiku.", "",
+                "[skill] haiku (Ctrl+O to expand)");
+    }
+
     @Test
     void errorsAbortsAndTruncationAreNoticesAfterTheText() {
         text("partial");

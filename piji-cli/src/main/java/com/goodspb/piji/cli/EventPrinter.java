@@ -14,12 +14,14 @@ import com.goodspb.piji.ai.ToolCall;
 import com.goodspb.piji.ai.ToolResultMessage;
 import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.coding.CodingMessage;
+import com.goodspb.piji.coding.resources.SkillInvocation;
 import com.goodspb.piji.coding.CompactionEvent;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.IntSupplier;
 import java.util.stream.Collectors;
@@ -187,21 +189,68 @@ final class EventPrinter {
         }
     }
 
-    /** A queued message delivered during the run, shown as if typed: steering or a follow-up. */
+    /**
+     * A user message of the run. The first is the prompt, on screen already as typed, so only the skill block of
+     * a {@code /skill:name} command is shown for it; a queued message, steering or a follow-up, is shown whole.
+     */
     private void userMessage(UserMessage message) {
-        if (userMessages++ == 0) {
+        boolean prompt = userMessages++ == 0;
+        Optional<SkillInvocation> skill = SkillInvocation.parse(text(message));
+        if (prompt && skill.isEmpty()) {
             return;
         }
         flushText();
+        if (skill.isPresent()) {
+            skillBlock(skill.get());
+            if (!prompt && skill.get().userMessage() != null) {
+                begin(Block.NOTICE);
+                userLines(skill.get().userMessage());
+            }
+            return;
+        }
         begin(Block.NOTICE);
-        userLines(message);
+        userLines(text(message));
     }
 
-    private void userLines(UserMessage message) {
-        String text = message.content().stream().filter(TextContent.class::isInstance)
+    /** A user message as if typed; a skill command's message as Pi's: the skill block, then the request. */
+    private void userMessageLines(UserMessage message) {
+        Optional<SkillInvocation> skill = SkillInvocation.parse(text(message));
+        if (skill.isEmpty()) {
+            userLines(text(message));
+            return;
+        }
+        skillBlock(skill.get());
+        if (skill.get().userMessage() != null) {
+            out("");
+            userLines(skill.get().userMessage());
+        }
+    }
+
+    private static String text(UserMessage message) {
+        return message.content().stream().filter(TextContent.class::isInstance)
                 .map(c -> ((TextContent) c).text()).collect(Collectors.joining("\n"));
+    }
+
+    private void userLines(String text) {
         text.lines().findFirst().ifPresent(first -> out(theme.bold("> ") + first));
         text.lines().skip(1).forEach(line -> out("  " + line));
+    }
+
+    /** Pi's skill invocation component: one line, or the label, the name and the instructions when expanded. */
+    private void skillBlock(SkillInvocation skill) {
+        begin(Block.NOTICE);
+        if (expandTools) {
+            skillLines(skill);
+        } else {
+            out(theme.accent(theme.bold("[skill] ")) + skill.name() + theme.muted(" (Ctrl+O to expand)"));
+            lastCollapsed = () -> skillLines(skill);
+        }
+    }
+
+    private void skillLines(SkillInvocation skill) {
+        out(theme.accent(theme.bold("[skill]")));
+        markdown.reset();
+        ("**" + skill.name() + "**\n\n" + skill.content()).lines().forEach(line -> out(markdown.render(line)));
     }
 
     private void replayMessage(AgentMessage message) {
@@ -211,7 +260,8 @@ final class EventPrinter {
                 if (last != Block.NONE) {
                     out("");
                 }
-                userLines(user);
+                last = Block.NONE;
+                userMessageLines(user);
                 last = Block.NONE;
             }
             case LlmMessage(AssistantMessage assistant) -> replayAssistant(assistant);

@@ -45,5 +45,8 @@ echo "$warnings" | grep -q "broken/SKILL.md: .* at line 1" || fail "no warning f
 echo "$warnings" | grep -q "demo" && fail "warning for the valid skill: '$warnings'"
 grep -rq '<name>demo</name>' "$work/home/.piji/sessions" || fail "the demo skill is not in the system prompt"
 grep -rq 'A demo skill, folded.' "$work/home/.piji/sessions" || fail "the folded description was not parsed"
+skill=$(run -p --model faux/echo "/skill:demo go" 2>/dev/null)
+echo "$skill" | grep -q '^<skill name="demo"' || fail "/skill:demo was not expanded: '$skill'"
+echo "$skill" | grep -q '^go$' || fail "/skill:demo lost its request: '$skill'"
 
 echo "native smoke test passed: $version"

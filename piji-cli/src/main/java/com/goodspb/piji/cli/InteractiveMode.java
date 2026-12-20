@@ -11,7 +11,9 @@ import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.agent.Subscription;
 import com.goodspb.piji.coding.AgentSession;
 import com.goodspb.piji.coding.compaction.CompactionException;
+import com.goodspb.piji.coding.resources.SkillInvocation;
 import com.goodspb.piji.coding.session.SessionManager;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -112,6 +114,8 @@ final class InteractiveMode implements SessionCommands.Host {
                 .completer((lineReader, line, candidates) -> {
                     if (line.wordIndex() == 0 && line.word().startsWith("/")) {
                         Help.names().forEach(command -> candidates.add(new Candidate(command)));
+                        Help.skillNames(this.session.skills())
+                                .forEach(command -> candidates.add(new Candidate(command)));
                     } else if (line.wordIndex() == 1 && line.words().getFirst().equals(MODEL_COMMAND)) {
                         models.names().forEach(name -> candidates.add(new Candidate(name)));
                     }
@@ -222,7 +226,7 @@ final class InteractiveMode implements SessionCommands.Host {
             return true;
         }
         if (text.equals("/help")) {
-            Help.lines(options.theme()).forEach(reader::printAbove);
+            Help.lines(options.theme(), session.skills()).forEach(reader::printAbove);
             return true;
         }
         return commands.handle(text);
@@ -232,8 +236,7 @@ final class InteractiveMode implements SessionCommands.Host {
     private void submit(String text) {
         synchronized (runLock) {
             if (running()) {
-                session.steer(text);
-                notice("Steering: " + text);
+                queue(text, true);
             } else {
                 start(List.of(text), List.of(), false);
             }
@@ -355,8 +358,7 @@ final class InteractiveMode implements SessionCommands.Host {
         synchronized (runLock) {
             if (running() && !text.isEmpty() && !text.startsWith("/")) {
                 takeInput(text);
-                session.steer(text);
-                notice("Steering: " + text);
+                queue(text, true);
                 return;
             }
         }
@@ -369,12 +371,25 @@ final class InteractiveMode implements SessionCommands.Host {
         synchronized (runLock) {
             if (running() && !text.isEmpty()) {
                 takeInput(text);
-                session.followUp(text);
-                notice("Follow-up: " + text);
+                queue(text, false);
                 return;
             }
         }
         reader.callWidget(LineReader.ACCEPT_LINE);
+    }
+
+    /** Steers the run in progress or queues a follow-up; a skill command whose file is unreadable is not sent. */
+    private void queue(String text, boolean steer) {
+        try {
+            if (steer) {
+                session.steer(text);
+            } else {
+                session.followUp(text);
+            }
+            notice((steer ? "Steering: " : "Follow-up: ") + text);
+        } catch (UncheckedIOException e) {
+            notice("Error: " + e.getMessage());
+        }
     }
 
     /** Moves the typed text into the history and clears the editor. */
@@ -520,10 +535,15 @@ final class InteractiveMode implements SessionCommands.Host {
         reader.printAbove(options.theme().muted(line));
     }
 
+    /** A queued message's text; an expanded skill command goes back to the command that was typed. */
     private static String text(AgentMessage message) {
-        return message instanceof LlmMessage(UserMessage user)
+        String text = message instanceof LlmMessage(UserMessage user)
                 ? user.content().stream().filter(TextContent.class::isInstance)
                         .map(c -> ((TextContent) c).text()).collect(Collectors.joining("\n"))
                 : "";
+        return SkillInvocation.parse(text)
+                .map(skill -> SkillInvocation.COMMAND_PREFIX + skill.name()
+                        + (skill.userMessage() == null ? "" : " " + skill.userMessage()))
+                .orElse(text);
     }
 }

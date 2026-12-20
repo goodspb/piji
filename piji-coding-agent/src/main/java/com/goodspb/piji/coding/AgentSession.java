@@ -23,10 +23,13 @@ import com.goodspb.piji.ai.UserContent;
 import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.coding.compaction.CompactionException;
 import com.goodspb.piji.coding.compaction.Compactor;
+import com.goodspb.piji.coding.resources.Skill;
+import com.goodspb.piji.coding.resources.SkillInvocation;
 import com.goodspb.piji.coding.session.SessionContext;
 import com.goodspb.piji.coding.session.SessionContext.ModelRef;
 import com.goodspb.piji.coding.session.SessionEntry;
 import com.goodspb.piji.coding.session.SessionManager;
+import java.io.UncheckedIOException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -139,15 +142,23 @@ public final class AgentSession {
     }
 
     /**
-     * Starts a run with a user message holding text and images.
+     * Starts a run with a user message holding text and images. A {@code /skill:name [request]} command is
+     * expanded first, as described on {@link SkillInvocation#expand}.
      *
      * @param text the message text
      * @param images images to attach after the text
-     * @return completes when the run ends; failed if a run is already active
+     * @return completes when the run ends; failed if a run is already active, or if a skill command's file
+     *     cannot be read
      */
     public CompletableFuture<Void> prompt(String text, List<ImageContent> images) {
+        String expanded;
+        try {
+            expanded = SkillInvocation.expand(text, prompt.skills());
+        } catch (UncheckedIOException e) {
+            return CompletableFuture.failedFuture(e);
+        }
         var content = new ArrayList<UserContent>();
-        content.add(new TextContent(text));
+        content.add(new TextContent(expanded));
         content.addAll(images);
         var user = AgentMessage.of(new UserMessage(content, Instant.now()));
         return start(() -> {
@@ -195,21 +206,34 @@ public final class AgentSession {
     }
 
     /**
-     * Queues a message to be delivered after the current tool calls finish.
+     * Queues a message to be delivered after the current tool calls finish. A skill command is expanded, as in
+     * {@link #prompt(String, List)}.
      *
      * @param text the message text
+     * @throws UncheckedIOException if a skill command's file cannot be read
      */
     public void steer(String text) {
-        agent.steer(text);
+        agent.steer(SkillInvocation.expand(text, prompt.skills()));
     }
 
     /**
-     * Queues a message to be delivered when the run would otherwise stop.
+     * Queues a message to be delivered when the run would otherwise stop. A skill command is expanded, as in
+     * {@link #prompt(String, List)}.
      *
      * @param text the message text
+     * @throws UncheckedIOException if a skill command's file cannot be read
      */
     public void followUp(String text) {
-        agent.followUp(text);
+        agent.followUp(SkillInvocation.expand(text, prompt.skills()));
+    }
+
+    /**
+     * Returns the skills, listed in the system prompt and run with {@code /skill:name}.
+     *
+     * @return the skills
+     */
+    public List<Skill> skills() {
+        return prompt.skills();
     }
 
     /** Aborts the current run and compaction, if any; a run aborted this way is not continued. */

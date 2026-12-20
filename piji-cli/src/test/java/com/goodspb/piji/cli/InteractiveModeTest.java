@@ -426,6 +426,30 @@ class InteractiveModeTest {
                 .isNotEqualTo(afterNew.split("File: ")[1].lines().findFirst());
     }
 
+    @Test
+    void skillCommandsAreListedInHelpAndSendTheSkill() throws Exception {
+        Path skill = cwd.resolve(".piji/skills/haiku/SKILL.md");
+        Files.createDirectories(skill.getParent());
+        Files.writeString(skill, "---\nname: haiku\ndescription: >\n  Write a haiku.\n  Use for poems.\n---\n"
+                + "Three lines.\n");
+        CompletableFuture<Integer> code = start("--model", "faux/faux-1");
+        await(() -> output().contains("Esc abort"));
+        keyboard.type("/help\n");
+        await(() -> output().contains("Show commands and keyboard shortcuts"));
+        reply("A haiku.");
+        keyboard.type("/skill:haiku about Java\n");
+        await(() -> statusCount() == 1);
+        keyboard.type("/quit\n");
+
+        assertThat(code.get()).isZero();
+        String output = output();
+        assertThat(output).containsPattern("Skills\n  /skill:haiku \\[request] +Write a haiku. Use for poems.\n");
+        assertThat(output).contains("[skill] haiku (Ctrl+O to expand)\n\nA haiku.");
+        String sent = userText(requests.getFirst().messages().getLast());
+        assertThat(sent).startsWith("<skill name=\"haiku\" location=\"" + skill + "\">")
+                .contains("Three lines.\n</skill>\n\nabout Java");
+    }
+
     /** Keys typed by the test; reads block until there are some, and {@link #close()} ends the input. */
     private static final class Keyboard extends InputStream {
 

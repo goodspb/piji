@@ -55,8 +55,9 @@ In interactive mode, type `/help` for the commands (`/model`, `/tree`, `/fork`, 
 
 Skills follow the [Agent Skills](https://agentskills.io) standard: put a `SKILL.md` with a `name` and a
 `description` in its frontmatter under `~/.piji/skills/<name>/` or `.piji/skills/<name>/`. piji lists each skill's
-name, description and path in the system prompt, and the model reads the file when a task matches. `--skill <path>`
-loads more; `--no-skills` skips the default directories.
+name, description and path in the system prompt, and the model reads the file when a task matches. Type
+`/skill:<name> [request]` to run one explicitly. `--skill <path>` loads more; `--no-skills` skips the default
+directories.
 
 When the conversation nears the model's context window, piji summarizes the older part and keeps the recent
 messages, as Pi does; `/compact` does it on demand. Tune it in `~/.piji/settings.json` or `.piji/settings.json`:

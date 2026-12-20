@@ -1,5 +1,7 @@
 package com.goodspb.piji.cli;
 
+import com.goodspb.piji.coding.resources.Skill;
+import com.goodspb.piji.coding.resources.SkillInvocation;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -46,7 +48,7 @@ final class Help {
             new String[] {"Ctrl+L", "Select model"},
             new String[] {"Ctrl+O", "Toggle tool output"},
             new String[] {"Ctrl+T", "Toggle thinking"},
-            new String[] {"Tab", "Complete commands and model names"});
+            new String[] {"Tab", "Complete commands, skills and model names"});
 
     private Help() {}
 
@@ -63,17 +65,37 @@ final class Help {
     }
 
     /**
+     * Returns the skill commands, for Tab completion, as Pi's {@code skill:name} autocomplete entries.
+     *
+     * @param skills the session's skills
+     * @return {@code /skill:name} for each skill
+     */
+    static List<String> skillNames(List<Skill> skills) {
+        return skills.stream().map(skill -> SkillInvocation.COMMAND_PREFIX + skill.name()).toList();
+    }
+
+    /**
      * Renders the help.
      *
      * @param theme the styles
+     * @param skills the session's skills, listed as {@code /skill:name} commands with their descriptions
      * @return the lines
      */
-    static List<String> lines(Theme theme) {
+    static List<String> lines(Theme theme, List<Skill> skills) {
         var lines = new ArrayList<String>();
         lines.add(theme.bold("Commands"));
         for (Command command : COMMANDS) {
             String usage = command.argument().isEmpty() ? command.name() : command.name() + " " + command.argument();
             lines.add("  " + theme.accent(pad(usage, 24)) + theme.muted(command.description()));
+        }
+        if (!skills.isEmpty()) {
+            lines.add("");
+            lines.add(theme.bold("Skills"));
+            for (Skill skill : skills) {
+                String usage = SkillInvocation.COMMAND_PREFIX + skill.name() + " [request]";
+                String description = skill.description().strip().lines().findFirst().orElse("");
+                lines.add("  " + theme.accent(pad(usage, 24)) + theme.muted(description));
+            }
         }
         lines.add("");
         lines.add(theme.bold("Keys"));
