@@ -233,6 +233,7 @@ final class Cli {
                 .contextFiles(args.noContextFiles() ? List.of()
                         : ContextFiles.load(environment.cwd(), config.agentDir(), config.warn()))
                 .sessionManager(sessions)
+                .compaction(settings.compaction())
                 .build();
     }
 

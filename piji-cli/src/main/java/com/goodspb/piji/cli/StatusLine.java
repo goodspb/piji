@@ -1,12 +1,12 @@
 package com.goodspb.piji.cli;
 
-import com.goodspb.piji.agent.AgentMessage;
 import com.goodspb.piji.agent.LlmMessage;
 import com.goodspb.piji.ai.AssistantMessage;
 import com.goodspb.piji.ai.Model;
-import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.ai.Usage;
+import com.goodspb.piji.coding.compaction.CompactionPreparation;
+import com.goodspb.piji.coding.compaction.ContextTokens;
 import com.goodspb.piji.coding.session.SessionEntry;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -35,11 +35,11 @@ final class StatusLine {
      * @param thinking the current thinking level
      * @param showProvider whether models of more than one provider are available, so the provider is shown
      * @param entries every entry of the session, for the totals
-     * @param messages the current context, for the context use
+     * @param path the current branch of the session, from the root to the leaf, for the context use
      */
     record Snapshot(
             Path cwd, Path home, @Nullable String branch, Model model, ThinkingLevel thinking, boolean showProvider,
-            List<SessionEntry> entries, List<AgentMessage> messages) {}
+            List<SessionEntry> entries, List<SessionEntry> path) {}
 
     private final Theme theme;
 
@@ -114,29 +114,35 @@ final class StatusLine {
     }
 
     /**
-     * The context use: the tokens of the last answer that has usage, against the context window. Pi also
-     * estimates the messages after that answer; after a run the last message is the answer itself.
+     * The context use, Pi's {@code getContextUsage}: the newest answer's usage plus an estimate of the messages
+     * after it, against the context window. Right after a compaction it is unknown, shown as {@code ?}, until an
+     * answer measures the compacted context.
      */
     private String context(Snapshot snapshot) {
         int window = snapshot.model().contextWindow();
-        @Nullable Usage last = null;
-        for (AgentMessage message : snapshot.messages()) {
-            if (message instanceof LlmMessage(AssistantMessage answer)
-                    && answer.stopReason() != StopReason.ERROR && answer.stopReason() != StopReason.ABORTED) {
-                last = answer.usage();
-            }
-        }
-        if (last == null || window <= 0) {
+        if (window <= 0 || !measuredSinceCompaction(snapshot.path())) {
             return theme.muted("?/" + tokens(window));
         }
-        long used = last.totalTokens() > 0 ? last.totalTokens()
-                : last.input() + last.output() + last.cacheRead() + last.cacheWrite();
-        double percent = used * 100.0 / window;
+        double percent = CompactionPreparation.contextTokens(snapshot.path()) * 100.0 / window;
         String text = String.format(Locale.ROOT, "%.1f%%/%s", percent, tokens(window));
         if (percent > ERROR_PERCENT) {
             return theme.error(text);
         }
         return percent > WARN_PERCENT ? theme.warning(text) : theme.muted(text);
+    }
+
+    /** Whether an answer with usage came after the newest compaction; also when there is no compaction. */
+    private static boolean measuredSinceCompaction(List<SessionEntry> path) {
+        for (SessionEntry entry : path.reversed()) {
+            if (entry instanceof SessionEntry.CompactionEntry) {
+                return false;
+            }
+            if (entry instanceof SessionEntry.MessageEntry message
+                    && ContextTokens.usage(message.message()).isPresent()) {
+                return true;
+            }
+        }
+        return true;
     }
 
     private static String right(Snapshot snapshot, boolean provider) {

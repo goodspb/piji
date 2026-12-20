@@ -16,6 +16,7 @@ import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -363,6 +364,39 @@ class InteractiveModeTest {
         assertThat(code.get()).isZero();
         assertThat(output()).contains("No agent messages to copy yet.", "No messages to fork from");
         assertThat(copied).isEmpty();
+    }
+
+    @Test
+    void compactCommandSummarizesAndSendsWhatWasTypedMeanwhile() throws Exception {
+        // Keep the newest 2 tokens: the cut lands on "second".
+        Files.createDirectories(home.resolve(".piji"));
+        Files.writeString(home.resolve(".piji/settings.json"), """
+                {"compaction": {"keepRecentTokens": 2}}""");
+        reply("one");
+        reply("two");
+        var started = new CountDownLatch(1);
+        CountDownLatch release = blockingReply("SUMMARY", started);
+        reply("answer after");
+        CompletableFuture<Integer> code = start("--model", "faux/faux-1", "--no-session", "first");
+        await(() -> statusCount() == 1);
+        keyboard.type("second\n");
+        await(() -> statusCount() == 2);
+
+        keyboard.type("/compact the tests\n");
+        assertThat(started.await(WAIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
+        keyboard.type("after\n");
+        await(() -> output().contains("Steering: after"));
+        release.countDown();
+        await(() -> statusCount() == 4);
+        keyboard.type("/compact\n");
+        await(() -> output().contains("Compaction failed: Summarization failed: No more faux responses queued"));
+        keyboard.type("/quit\n");
+
+        assertThat(code.get()).isZero();
+        assertThat(userText(requests.get(2).messages().getLast())).endsWith("Additional focus: the tests");
+        assertThat(userText(requests.get(3).messages().getLast())).isEqualTo("after");
+        assertThat(output()).contains("Compacting context... (Esc to cancel)\nSteering: after\n\n[compaction]\n\n"
+                + "Compacted from ", " tokens (Ctrl+O to expand)\n\n", "?/128k", "> after\nanswer after\n");
     }
 
     @Test

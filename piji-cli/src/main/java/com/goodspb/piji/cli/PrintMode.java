@@ -48,6 +48,9 @@ final class PrintMode {
         var subscription = mode == CliArgs.Mode.JSON
                 ? session.subscribe(event -> out.println(JsonEvents.encode(event).toString()))
                 : null;
+        var compactions = mode == CliArgs.Mode.JSON
+                ? session.subscribeCompaction(event -> out.println(JsonEvents.encode(event).toString()))
+                : null;
         try {
             for (int i = 0; i < prompts.size(); i++) {
                 session.prompt(prompts.get(i), i == 0 ? images : List.of()).join();
@@ -60,6 +63,9 @@ final class PrintMode {
         } finally {
             if (subscription != null) {
                 subscription.close();
+            }
+            if (compactions != null) {
+                compactions.close();
             }
             out.flush();
         }

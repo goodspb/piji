@@ -184,6 +184,30 @@ class CliTest {
     }
 
     @Test
+    void compactionSettingsApplyAndJsonModeReportsCompactions() throws Exception {
+        // Past 10 tokens the context is compacted, keeping only the newest one.
+        writeFile(home.resolve(".piji/settings.json"), """
+                {"compaction": {"reserveTokens": 127990, "keepRecentTokens": 1}}""");
+        enqueue(FauxProvider.text("hello"));
+        enqueue(FauxProvider.text("SUMMARY"));
+
+        int code = run("--mode", "json", "--model", "faux/faux-1", "Say hello");
+
+        assertThat(code).isZero();
+        List<JsonNode> events = out().lines().map(JSON::readTree).toList();
+        var types = events.stream().map(e -> e.get("type").asString()).toList();
+        assertThat(types).endsWith("agent_end", "compaction_start", "compaction_end");
+        assertThat(events.get(events.size() - 2).get("reason").asString()).isEqualTo("threshold");
+        JsonNode end = events.getLast();
+        assertThat(end.get("result").get("summary").asString()).startsWith("No prior history.");
+        assertThat(end.get("result").get("summary").asString()).endsWith("SUMMARY");
+        assertThat(end.get("result").get("tokensBefore").asLong()).isPositive();
+        assertThat(end.get("aborted").asBoolean()).isFalse();
+        assertThat(end.get("willRetry").asBoolean()).isFalse();
+        assertThat(end.has("errorMessage")).isFalse();
+    }
+
+    @Test
     void versionComesFromTheResourceTheBuildFillsIn() {
         int code = run("--version");
 

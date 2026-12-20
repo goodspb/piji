@@ -13,9 +13,12 @@ import com.goodspb.piji.ai.ThinkingContent;
 import com.goodspb.piji.ai.ToolCall;
 import com.goodspb.piji.ai.ToolResultMessage;
 import com.goodspb.piji.ai.UserMessage;
+import com.goodspb.piji.coding.CodingMessage;
+import com.goodspb.piji.coding.CompactionEvent;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.IntSupplier;
@@ -27,7 +30,8 @@ import tools.jackson.databind.node.JsonNodeFactory;
 /**
  * Turns agent events into appended lines, after Pi's assistant message and tool execution components: thinking
  * in a muted italic (or one {@code Thinking...} line when hidden), assistant text as Markdown, and tool calls
- * as {@link ToolBlock}s. Blocks of different kinds, and tool calls, are separated by a blank line.
+ * as {@link ToolBlock}s, and compactions as Pi's compaction summary component. Blocks of different kinds, and
+ * tool calls, are separated by a blank line.
  *
  * <p>Text is printed a whole line at a time, so the same output can go above an active prompt. Nothing printed
  * is redrawn: {@link #toggleTools()} and {@link #toggleThinking()} change how later output looks and reprint
@@ -55,7 +59,8 @@ final class EventPrinter {
     private int blankLines;
     /** The tool call whose title is the last line printed, if any. */
     private @Nullable String titledToolCall;
-    private ToolBlock.@Nullable Call lastCollapsedTool;
+    /** Prints the newest collapsed tool call or compaction summary expanded, for Ctrl+O. */
+    private @Nullable Runnable lastCollapsed;
     private @Nullable String lastHiddenThinking;
     /** User messages seen in the current run; the first is the prompt, which is on screen already. */
     private int userMessages;
@@ -78,6 +83,16 @@ final class EventPrinter {
 
     void accept(AgentEvent event) {
         emit(() -> handle(event));
+    }
+
+    /**
+     * Shows a compaction, as Pi's {@code compaction_start} and {@code compaction_end} handling: a status line while
+     * it runs, then the summary block, or why it did not finish.
+     *
+     * @param event the event
+     */
+    void accept(CompactionEvent event) {
+        emit(() -> compaction(event));
     }
 
     /**
@@ -156,9 +171,9 @@ final class EventPrinter {
         expandTools = !expandTools;
         titledToolCall = null;
         out(theme.muted("Tool output: " + (expandTools ? "expanded" : "collapsed")));
-        if (expandTools && lastCollapsedTool != null) {
-            tools.render(lastCollapsedTool, true).lines().forEach(this::out);
-            lastCollapsedTool = null;
+        if (expandTools && lastCollapsed != null) {
+            lastCollapsed.run();
+            lastCollapsed = null;
         }
     }
 
@@ -209,11 +224,58 @@ final class EventPrinter {
                 begin(Block.TOOL);
                 rendered.lines().forEach(this::out);
                 if (rendered.collapsed()) {
-                    lastCollapsedTool = call;
+                    lastCollapsed = () -> tools.render(call, true).lines().forEach(this::out);
                 }
             }
+            case CodingMessage.CompactionSummary summary -> summary(summary.summary(), summary.tokensBefore());
             default -> { }
         }
+    }
+
+    private void compaction(CompactionEvent event) {
+        flushText();
+        switch (event) {
+            case CompactionEvent.Start start -> {
+                begin(Block.NOTICE);
+                out(theme.muted(switch (start.reason()) {
+                    case MANUAL -> "Compacting context... (Esc to cancel)";
+                    case THRESHOLD -> "Auto-compacting... (Esc to cancel)";
+                    case OVERFLOW -> "Context overflow detected, Auto-compacting... (Esc to cancel)";
+                }));
+            }
+            case CompactionEvent.End end when end.aborted() -> {
+                begin(Block.NOTICE);
+                out(end.reason() == CompactionEvent.Reason.MANUAL ? theme.error("Compaction cancelled")
+                        : theme.muted("Auto-compaction cancelled"));
+            }
+            case CompactionEvent.End end when end.result() != null ->
+                    summary(end.result().summary(), end.result().tokensBefore());
+            case CompactionEvent.End end -> {
+                if (end.errorMessage() != null) {
+                    begin(Block.NOTICE);
+                    out(theme.error(end.errorMessage()));
+                }
+            }
+        }
+    }
+
+    /** Pi's compaction summary component: a label, then one line, or the whole summary when expanded. */
+    private void summary(String summary, long tokensBefore) {
+        begin(Block.NOTICE);
+        out(theme.accent(theme.bold("[compaction]")));
+        out("");
+        String size = String.format(Locale.ROOT, "%,d", tokensBefore);
+        if (expandTools) {
+            summaryLines(summary, size);
+        } else {
+            out(theme.muted("Compacted from " + size + " tokens (Ctrl+O to expand)"));
+            lastCollapsed = () -> summaryLines(summary, size);
+        }
+    }
+
+    private void summaryLines(String summary, String size) {
+        markdown.reset();
+        ("**Compacted from " + size + " tokens**\n\n" + summary).lines().forEach(line -> out(markdown.render(line)));
     }
 
     private void replayAssistant(AssistantMessage message) {
@@ -309,7 +371,7 @@ final class EventPrinter {
         block.forEach(this::out);
         titledToolCall = null;
         if (rendered.collapsed()) {
-            lastCollapsedTool = call;
+            lastCollapsed = () -> tools.render(call, true).lines().forEach(this::out);
         }
     }
 

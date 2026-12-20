@@ -18,6 +18,11 @@ import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.ThinkingContent;
 import com.goodspb.piji.ai.Usage;
 import com.goodspb.piji.ai.UserMessage;
+import com.goodspb.piji.coding.CodingMessage;
+import com.goodspb.piji.coding.CompactionEvent;
+import com.goodspb.piji.coding.CompactionEvent.Reason;
+import com.goodspb.piji.coding.compaction.Compactor;
+import tools.jackson.databind.node.JsonNodeFactory;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -155,5 +160,42 @@ class EventPrinterTest {
 
         assertThat(lines).containsExactly("> list", "  files", "look", "", "● bash  ls", "  a.txt", "",
                 "One file.", "", "> again", "Error: boom", "");
+    }
+
+    private static Compactor.Result result(String summary) {
+        return new Compactor.Result(summary, "kept", 12_345, Usage.EMPTY, JsonNodeFactory.instance.objectNode());
+    }
+
+    @Test
+    void compactionShowsItsStatusThenTheCollapsedSummaryThatCtrlOExpands() {
+        printer.accept(new CompactionEvent.Start(Reason.THRESHOLD));
+        printer.accept(new CompactionEvent.End(Reason.THRESHOLD, result("## Goal\nShip it"), false, false, null));
+        printer.toggleTools();
+
+        assertThat(lines).containsExactly("Auto-compacting... (Esc to cancel)", "", "[compaction]", "",
+                "Compacted from 12,345 tokens (Ctrl+O to expand)", "Tool output: expanded",
+                "Compacted from 12,345 tokens", "", "Goal", "Ship it");
+    }
+
+    @Test
+    void compactionFailuresAndCancellationsAreReported() {
+        printer.accept(new CompactionEvent.Start(Reason.MANUAL));
+        printer.accept(new CompactionEvent.End(Reason.MANUAL, null, true, false, null));
+        printer.accept(new CompactionEvent.Start(Reason.OVERFLOW));
+        printer.accept(new CompactionEvent.End(Reason.OVERFLOW, null, false, false, "Context overflow recovery failed: x"));
+        printer.accept(new CompactionEvent.End(Reason.THRESHOLD, null, true, false, null));
+
+        assertThat(lines).containsExactly("Compacting context... (Esc to cancel)", "", "Compaction cancelled", "",
+                "Context overflow detected, Auto-compacting... (Esc to cancel)", "",
+                "Context overflow recovery failed: x", "", "Auto-compaction cancelled");
+    }
+
+    @Test
+    void replayShowsACompactionSummary() {
+        printer.replay(List.of(new CodingMessage.CompactionSummary("done", 999, Instant.EPOCH),
+                AgentMessage.of(UserMessage.of("next"))));
+
+        assertThat(lines).containsExactly("[compaction]", "", "Compacted from 999 tokens (Ctrl+O to expand)", "",
+                "> next");
     }
 }

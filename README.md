@@ -49,9 +49,16 @@ piji -r                     # pick a session to resume
 ```
 
 In interactive mode, type `/help` for the commands (`/model`, `/tree`, `/fork`, `/resume`, `/new`, `/session`,
-`/copy`, `/thinking`) and keys. piji adds `AGENTS.md` (or `CLAUDE.md`) to the system prompt, from `~/.piji` and
-from each directory between the filesystem root and the working directory. Sessions are saved under
+`/compact`, `/copy`, `/thinking`) and keys. piji adds `AGENTS.md` (or `CLAUDE.md`) to the system prompt, from
+`~/.piji` and from each directory between the filesystem root and the working directory. Sessions are saved under
 `~/.piji/sessions/`.
+
+When the conversation nears the model's context window, piji summarizes the older part and keeps the recent
+messages, as Pi does; `/compact` does it on demand. Tune it in `~/.piji/settings.json` or `.piji/settings.json`:
+
+```json
+{"compaction": {"enabled": true, "reserveTokens": 16384, "keepRecentTokens": 20000}}
+```
 
 ## Libraries
 

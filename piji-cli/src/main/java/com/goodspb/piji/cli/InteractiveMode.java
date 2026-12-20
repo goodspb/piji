@@ -10,6 +10,7 @@ import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.agent.Subscription;
 import com.goodspb.piji.coding.AgentSession;
+import com.goodspb.piji.coding.compaction.CompactionException;
 import com.goodspb.piji.coding.session.SessionManager;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -40,6 +41,9 @@ import org.jspecify.annotations.Nullable;
  * editor and twice within half a second exits, as do Ctrl+D on an empty editor and {@code /quit}; Shift+Tab
  * cycles the thinking level; Ctrl+P cycles the model and Ctrl+L starts {@code /model}; Ctrl+O and Ctrl+T toggle
  * tool output and thinking. After each run two status lines show the totals, as Pi's footer does.
+ *
+ * <p>{@code /compact [instructions]} compacts the context in the background, as Pi does: Esc cancels it, and
+ * messages typed meanwhile are sent once it ends.
  *
  * <p>{@code /resume}, {@code /fork}, {@code /tree} and {@code /copy} are {@link SessionCommands}; switching to
  * another session prints its history, as Pi re-renders the chat, and so does starting with one.
@@ -75,6 +79,7 @@ final class InteractiveMode implements SessionCommands.Host {
 
     private static final String PROMPT = "> ";
     private static final String MODEL_COMMAND = "/model";
+    private static final String COMPACT_COMMAND = "/compact";
     private static final long DOUBLE_PRESS_NANOS = TimeUnit.MILLISECONDS.toNanos(500);
     /** How long a lone Esc waits for the rest of a key sequence; JLine's default is a full second. */
     private static final long ESCAPE_TIMEOUT_MILLIS = 100;
@@ -130,7 +135,7 @@ final class InteractiveMode implements SessionCommands.Host {
      */
     int run(List<String> prompts, List<ImageContent> images, boolean resume) {
         printHeader();
-        subscription = session.subscribe(printer::accept);
+        subscription = subscribe(session);
         try {
             if (resume && !pickSession()) {
                 notice("No session selected");
@@ -212,6 +217,10 @@ final class InteractiveMode implements SessionCommands.Host {
             models.select(text.substring(MODEL_COMMAND.length())).forEach(this::notice);
             return true;
         }
+        if (text.equals(COMPACT_COMMAND) || text.startsWith(COMPACT_COMMAND + " ")) {
+            compact(text.substring(COMPACT_COMMAND.length()).strip());
+            return true;
+        }
         if (text.equals("/help")) {
             Help.lines(options.theme()).forEach(reader::printAbove);
             return true;
@@ -236,6 +245,10 @@ final class InteractiveMode implements SessionCommands.Host {
      * with the status lines, and an error is shown before them.
      */
     private void start(List<String> prompts, List<ImageContent> images, boolean show) {
+        run = prompts(prompts, images, show);
+    }
+
+    private CompletableFuture<Void> prompts(List<String> prompts, List<ImageContent> images, boolean show) {
         CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
         for (int i = 0; i < prompts.size(); i++) {
             String prompt = prompts.get(i);
@@ -256,7 +269,46 @@ final class InteractiveMode implements SessionCommands.Host {
                 });
             });
         }
-        run = chain;
+        return chain;
+    }
+
+    /**
+     * Pi's {@code handleCompactCommand}: the run in progress is stopped, then the compaction runs like a prompt, so
+     * Esc cancels it. Failures are shown by the compaction's end event. Messages typed meanwhile were queued;
+     * they are sent afterwards, as Pi's {@code flushCompactionQueue}.
+     */
+    private void compact(String instructions) {
+        stopRun();
+        AgentSession current = session;
+        synchronized (runLock) {
+            run = CompletableFuture.runAsync(() -> {
+                try {
+                    current.compact(instructions.isEmpty() ? null : instructions);
+                } catch (CompactionException e) {
+                    // Shown by the end event.
+                } catch (RuntimeException e) {
+                    notice(options.theme().error("Error: " + e.getMessage()));
+                }
+            }, task -> Thread.ofVirtual().name("piji-compact").start(task)).thenCompose(ignored -> {
+                reader.printAbove("");
+                printStatus();
+                QueuedMessages queued = current.clearQueue();
+                var texts = new ArrayList<String>();
+                for (List<AgentMessage> list : List.of(queued.steering(), queued.followUps())) {
+                    list.stream().map(InteractiveMode::text).filter(t -> !t.isBlank()).forEach(texts::add);
+                }
+                return prompts(texts, List.of(), true);
+            });
+        }
+    }
+
+    private Subscription subscribe(AgentSession target) {
+        Subscription events = target.subscribe(printer::accept);
+        Subscription compactions = target.subscribeCompaction(printer::accept);
+        return () -> {
+            events.close();
+            compactions.close();
+        };
     }
 
     private boolean running() {
@@ -405,7 +457,7 @@ final class InteractiveMode implements SessionCommands.Host {
         subscription.close();
         session = next;
         models = new ModelSwitcher(next, options.models(), options.defaultThinking());
-        subscription = next.subscribe(printer::accept);
+        subscription = subscribe(next);
         Path file = next.sessionManager().sessionFile();
         reader.printAbove("");
         notice("session " + (file == null ? "(not saved)" : file));
@@ -445,7 +497,7 @@ final class InteractiveMode implements SessionCommands.Host {
         var snapshot = new StatusLine.Snapshot(cwd, options.home(), GitBranch.of(cwd).orElse(null),
                 session.state().model(), session.state().thinking(),
                 options.models().stream().map(Model::provider).distinct().count() > 1,
-                session.sessionManager().entries(), session.state().messages());
+                session.sessionManager().entries(), session.sessionManager().branchPath());
         status.render(snapshot, width()).forEach(reader::printAbove);
     }
 

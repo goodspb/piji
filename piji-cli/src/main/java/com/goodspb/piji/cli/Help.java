@@ -28,6 +28,7 @@ final class Help {
             new Command("/session", "", "Show session info and stats"),
             new Command("/fork", "[number]", "Create a new fork from a previous user message"),
             new Command("/new", "", "Start a new session"),
+            new Command("/compact", "[instructions]", "Manually compact the session context"),
             new Command("/resume", "[number|id]", "Resume another session"),
             new Command("/help", "", "Show commands and keyboard shortcuts"),
             new Command("/quit", "", "Quit piji"));

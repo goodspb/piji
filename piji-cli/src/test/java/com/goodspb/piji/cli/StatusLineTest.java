@@ -13,6 +13,7 @@ import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.ai.Usage;
 import com.goodspb.piji.ai.UsageCost;
+import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.ai.provider.FauxProvider;
 import com.goodspb.piji.coding.session.SessionEntry;
 import java.nio.file.Path;
@@ -38,8 +39,12 @@ class StatusLineTest {
     }
 
     private static StatusLine.Snapshot snapshot(Model model, List<AgentMessage> messages) {
+        return snapshotOf(model, messages.stream().map(StatusLineTest::entry).toList());
+    }
+
+    private static StatusLine.Snapshot snapshotOf(Model model, List<SessionEntry> entries) {
         return new StatusLine.Snapshot(HOME.resolve("src/app"), HOME, "main", model, ThinkingLevel.LOW, false,
-                messages.stream().map(StatusLineTest::entry).toList(), messages);
+                entries, entries);
     }
 
     @Test
@@ -66,18 +71,38 @@ class StatusLineTest {
         List<String> lines = new StatusLine(Theme.PLAIN).render(snapshot(FauxProvider.SCRIPTED, messages), 80);
 
         assertThat(lines.get(0)).isEqualTo("~/src/app (main)");
-        // The cache hit rate is the last answer's; the context is 1,300 of 128k tokens.
+        // The cache hit rate is the last answer's; the context is 1,300 of 128k tokens, plus one for the "ok" after.
         assertThat(lines.get(1)).startsWith("↑11k ↓500 R3.0k W500 CH0.0% $0.013 1.0%/128k ")
                 .endsWith("faux-1 • low").hasSize(80);
     }
 
     @Test
-    void contextUseIsUnknownBeforeAnAnswerAndColoredWhenNearlyFull() {
+    void contextUseIsEstimatedBeforeAnAnswerAndColoredWhenNearlyFull() {
         assertThat(new StatusLine(Theme.PLAIN).render(snapshot(PLAIN, List.of()), 40).get(1))
-                .isEqualTo("?/10k" + " ".repeat(30) + "plain");
+                .isEqualTo("0.0%/10k" + " ".repeat(27) + "plain");
+        // 400 characters without usage: an estimate of 100 tokens.
+        var unanswered = List.of(AgentMessage.of(UserMessage.of("u".repeat(400))));
+        assertThat(new StatusLine(Theme.PLAIN).render(snapshot(PLAIN, unanswered), 40).get(1))
+                .startsWith("1.0%/10k");
         var full = List.of(answer(StopReason.STOP, new Usage(9_500, 0, 0, 0, 9_500, UsageCost.ZERO)));
         assertThat(new StatusLine(Theme.ANSI).render(snapshot(PLAIN, full), 40).get(1))
                 .contains("\u001b[38;5;174m95.0%/10k\u001b[39m");
+    }
+
+    @Test
+    void contextUseIsUnknownAfterACompactionUntilTheNextAnswer() {
+        var usage = new Usage(9_000, 0, 0, 0, 9_000, UsageCost.ZERO);
+        SessionEntry answer = new SessionEntry.MessageEntry("a", null, Instant.EPOCH, answer(StopReason.STOP, usage));
+        SessionEntry compaction = new SessionEntry.CompactionEntry("c", "a", Instant.EPOCH, "summary", "a", 9_000,
+                null, null);
+        assertThat(new StatusLine(Theme.PLAIN).render(snapshotOf(PLAIN, List.of(answer, compaction)), 40).get(1))
+                .contains(" ?/10k");
+
+        var after = new Usage(2_000, 0, 0, 0, 2_000, UsageCost.ZERO);
+        SessionEntry next = new SessionEntry.MessageEntry("n", "c", Instant.EPOCH.plusSeconds(1),
+                answer(StopReason.STOP, after));
+        assertThat(new StatusLine(Theme.PLAIN).render(snapshotOf(PLAIN, List.of(answer, compaction, next)), 40)
+                .get(1)).contains(" 20.0%/10k");
     }
 
     @Test
@@ -86,6 +111,6 @@ class StatusLineTest {
                 List.of());
 
         assertThat(new StatusLine(Theme.PLAIN).render(withProvider, 30).get(1)).endsWith("(p) plain");
-        assertThat(new StatusLine(Theme.PLAIN).render(withProvider, 10).get(1)).isEqualTo("?/10k  pla");
+        assertThat(new StatusLine(Theme.PLAIN).render(withProvider, 13).get(1)).isEqualTo("0.0%/10k  pla");
     }
 }

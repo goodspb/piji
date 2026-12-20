@@ -9,7 +9,10 @@ import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.ToolCall;
 import com.goodspb.piji.ai.ToolResultMessage;
 import com.goodspb.piji.ai.Usage;
+import com.goodspb.piji.coding.CompactionEvent;
+import com.goodspb.piji.coding.compaction.Compactor;
 import com.goodspb.piji.coding.session.MessageJson;
+import java.util.Locale;
 import java.util.List;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.JsonNodeFactory;
@@ -60,6 +63,39 @@ final class JsonEvents {
                 yield node;
             }
         };
+    }
+
+    /**
+     * Encodes a compaction event as Pi's {@code compaction_start} or {@code compaction_end}; as in Pi's JSON, a
+     * missing result or error message is left out.
+     *
+     * @param event the event
+     * @return the JSON object
+     */
+    static ObjectNode encode(CompactionEvent event) {
+        String reason = event.reason().name().toLowerCase(Locale.ROOT);
+        return switch (event) {
+            case CompactionEvent.Start start -> typed("compaction_start").put("reason", reason);
+            case CompactionEvent.End end -> {
+                var node = typed("compaction_end").put("reason", reason);
+                if (end.result() != null) {
+                    node.set("result", result(end.result()));
+                }
+                node.put("aborted", end.aborted()).put("willRetry", end.willRetry());
+                if (end.errorMessage() != null) {
+                    node.put("errorMessage", end.errorMessage());
+                }
+                yield node;
+            }
+        };
+    }
+
+    private static ObjectNode result(Compactor.Result result) {
+        var node = NODES.objectNode().put("summary", result.summary())
+                .put("firstKeptEntryId", result.firstKeptEntryId()).put("tokensBefore", result.tokensBefore());
+        node.set("usage", usage(result.usage()));
+        node.set("details", result.details());
+        return node;
     }
 
     private static ObjectNode messageUpdate(AgentEvent.MessageUpdate update) {
