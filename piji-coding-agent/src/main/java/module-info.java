@@ -6,6 +6,7 @@ module com.goodspb.piji.coding {
     requires static transitive org.jspecify;
 
     exports com.goodspb.piji.coding;
+    exports com.goodspb.piji.coding.compaction;
     exports com.goodspb.piji.coding.session;
     exports com.goodspb.piji.coding.tools;
 }

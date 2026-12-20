@@ -301,8 +301,23 @@ public final class SessionManager {
      */
     public synchronized String appendCompaction(
             String summary, String firstKeptEntryId, long tokensBefore, @Nullable SystemMessage systemMessage) {
+        return appendCompaction(summary, firstKeptEntryId, tokensBefore, systemMessage, null);
+    }
+
+    /**
+     * Records a compaction with data about it that the model does not see.
+     *
+     * @param summary the summary of the compacted history
+     * @param firstKeptEntryId the first entry the context keeps
+     * @param tokensBefore the context size before compaction
+     * @param systemMessage the complete prompt and tool state at this point, if any
+     * @param details data about the compaction, such as the files read and modified, if any
+     * @return the new entry's id
+     */
+    public synchronized String appendCompaction(String summary, String firstKeptEntryId, long tokensBefore,
+            @Nullable SystemMessage systemMessage, @Nullable JsonNode details) {
         return append(id -> new CompactionEntry(
-                id, leafId, now(), summary, firstKeptEntryId, tokensBefore, systemMessage));
+                id, leafId, now(), summary, firstKeptEntryId, tokensBefore, systemMessage, details));
     }
 
     /**

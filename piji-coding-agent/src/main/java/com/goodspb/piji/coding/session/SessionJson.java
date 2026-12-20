@@ -90,6 +90,9 @@ final class SessionJson {
             case CompactionEntry e -> {
                 node.put("summary", e.summary()).put("firstKeptEntryId", e.firstKeptEntryId())
                         .put("tokensBefore", e.tokensBefore());
+                if (e.details() != null) {
+                    node.set("details", e.details());
+                }
                 if (e.systemMessage() != null) {
                     node.set("systemMessage", MessageJson.encode(e.systemMessage()));
                 }
@@ -142,7 +145,7 @@ final class SessionJson {
                         MessageJson.text(node, "provider"), MessageJson.text(node, "modelId"));
                 case "compaction" -> new CompactionEntry(id, parentId, timestamp, MessageJson.text(node, "summary"),
                         MessageJson.text(node, "firstKeptEntryId"), node.path("tokensBefore").asLong(0),
-                        systemMessage(node.get("systemMessage")));
+                        systemMessage(node.get("systemMessage")), node.get("details"));
                 case "branch_summary" -> new BranchSummaryEntry(id, parentId, timestamp,
                         node.path("fromId").asString("root"), node.path("summary").asString(""));
                 case "custom" -> new CustomEntry(id, parentId, timestamp, MessageJson.text(node, "customType"),

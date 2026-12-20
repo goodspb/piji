@@ -14,6 +14,7 @@ import com.goodspb.piji.ai.Usage;
 import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.coding.CodingMessage;
 import com.goodspb.piji.coding.session.SessionContext.ModelRef;
+import com.goodspb.piji.coding.session.SessionEntry.CompactionEntry;
 import com.goodspb.piji.coding.session.SessionEntry.LabelEntry;
 import com.goodspb.piji.coding.session.SessionEntry.MessageEntry;
 import com.goodspb.piji.coding.session.SessionEntry.UnknownEntry;
@@ -25,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.node.JsonNodeFactory;
 
 class SessionManagerTest {
 
@@ -118,6 +120,26 @@ class SessionManagerTest {
         session.appendCompaction("second summary", newerKept, 99, null);
         assertThat(session.buildContext().messages()).extracting(SessionManagerTest::text)
                 .containsExactly("second summary", "five");
+    }
+
+    @Test
+    void compactionDetailsSurviveReopening() {
+        var session = SessionManager.create(dir, dir.resolve("sessions"));
+        String kept = session.appendMessage(user("one"));
+        session.appendMessage(assistant("two"));
+        var details = JsonNodeFactory.instance.objectNode();
+        details.putArray("readFiles").add("a.txt");
+        details.putArray("modifiedFiles").add("b.txt");
+        String compaction = session.appendCompaction("summary", kept, 10, null, details);
+        String withoutDetails = session.appendCompaction("again", kept, 10, null);
+
+        var reopened = SessionManager.open(session.sessionFile(), dir, dir.resolve("sessions"));
+        assertThat(reopened.entry(compaction)).get()
+                .isInstanceOfSatisfying(CompactionEntry.class,
+                        entry -> assertThat(entry.details()).isEqualTo(details));
+        assertThat(reopened.entry(withoutDetails)).get()
+                .isInstanceOfSatisfying(CompactionEntry.class,
+                        entry -> assertThat(entry.details()).isNull());
     }
 
     @Test

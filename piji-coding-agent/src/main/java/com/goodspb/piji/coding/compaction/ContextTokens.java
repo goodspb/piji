@@ -1,0 +1,168 @@
+package com.goodspb.piji.coding.compaction;
+
+import com.goodspb.piji.agent.AgentMessage;
+import com.goodspb.piji.agent.LlmMessage;
+import com.goodspb.piji.ai.AssistantContent;
+import com.goodspb.piji.ai.AssistantMessage;
+import com.goodspb.piji.ai.ImageContent;
+import com.goodspb.piji.ai.StopReason;
+import com.goodspb.piji.ai.SystemMessage;
+import com.goodspb.piji.ai.TextContent;
+import com.goodspb.piji.ai.ThinkingContent;
+import com.goodspb.piji.ai.Tool;
+import com.goodspb.piji.ai.ToolCall;
+import com.goodspb.piji.ai.ToolResultMessage;
+import com.goodspb.piji.ai.Usage;
+import com.goodspb.piji.ai.UserContent;
+import com.goodspb.piji.ai.UserMessage;
+import com.goodspb.piji.coding.CodingMessage;
+import java.util.List;
+import java.util.Optional;
+import org.jspecify.annotations.Nullable;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.JsonNodeFactory;
+
+/**
+ * Context size, as Pi measures it: the provider's token count from the newest response that has one, plus a rough
+ * estimate (a token per four characters) for the messages after it. The estimate errs on the high side.
+ */
+public final class ContextTokens {
+
+    /** Pi counts an image as this many characters. */
+    private static final int IMAGE_CHARS = 4800;
+
+    private ContextTokens() {}
+
+    /**
+     * The context size after a model call, from its usage.
+     *
+     * @param usage the usage of the response
+     * @return the provider's total, or the sum of the parts when the provider gave none
+     */
+    public static long fromUsage(Usage usage) {
+        return usage.totalTokens() > 0
+                ? usage.totalTokens()
+                : usage.input() + usage.output() + usage.cacheRead() + usage.cacheWrite();
+    }
+
+    /**
+     * The usage of a response that can be trusted to measure the context: not aborted, not failed and not empty.
+     *
+     * @param message a transcript message
+     * @return its usage, if it is such a response
+     */
+    public static Optional<Usage> usage(AgentMessage message) {
+        if (message instanceof LlmMessage(AssistantMessage assistant)
+                && assistant.stopReason() != StopReason.ABORTED && assistant.stopReason() != StopReason.ERROR
+                && fromUsage(assistant.usage()) > 0) {
+            return Optional.of(assistant.usage());
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Estimates a message's size at a token per four characters, rounded up. Images count as 4800 characters;
+     * thinking and tool calls count, and so do the sections and added tools of a system message.
+     *
+     * @param message a transcript message
+     * @return the estimated tokens, 0 for messages the model does not see
+     */
+    public static long estimate(AgentMessage message) {
+        long chars = switch (message) {
+            case LlmMessage(SystemMessage system) -> systemChars(system);
+            case LlmMessage(UserMessage user) -> contentChars(user.content());
+            case LlmMessage(AssistantMessage assistant) -> assistantChars(assistant.content());
+            case LlmMessage(ToolResultMessage result) -> contentChars(result.content());
+            case CodingMessage.CustomMessage custom -> contentChars(custom.content());
+            case CodingMessage.BranchSummary summary -> summary.summary().length();
+            case CodingMessage.CompactionSummary summary -> summary.summary().length();
+            default -> 0;
+        };
+        return (chars + 3) / 4;
+    }
+
+    /**
+     * Estimates the size of a context: the usage of the newest response that has one, plus estimates for the
+     * messages after it; without such a response, estimates for every message.
+     *
+     * @param messages the context
+     * @return the estimate and how it was made
+     */
+    public static Estimate estimate(List<? extends AgentMessage> messages) {
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            Optional<Usage> usage = usage(messages.get(i));
+            if (usage.isPresent()) {
+                long trailing = sum(messages.subList(i + 1, messages.size()));
+                long measured = fromUsage(usage.get());
+                return new Estimate(measured + trailing, measured, trailing, i);
+            }
+        }
+        long all = sum(messages);
+        return new Estimate(all, 0, all, null);
+    }
+
+    /**
+     * Estimates the size of a list of messages by adding up {@link #estimate(AgentMessage)}.
+     *
+     * @param messages the messages
+     * @return the estimated tokens
+     */
+    public static long sum(List<? extends AgentMessage> messages) {
+        long total = 0;
+        for (AgentMessage message : messages) {
+            total += estimate(message);
+        }
+        return total;
+    }
+
+    /**
+     * A context size estimate, Pi's {@code ContextUsageEstimate}.
+     *
+     * @param tokens the estimated context size
+     * @param usageTokens the part measured by the provider
+     * @param trailingTokens the part estimated from the messages after the measured response
+     * @param lastUsageIndex the index of the measured response, or {@code null} when nothing was measured
+     */
+    public record Estimate(long tokens, long usageTokens, long trailingTokens, @Nullable Integer lastUsageIndex) {}
+
+    private static long systemChars(SystemMessage system) {
+        long chars = system.content().length();
+        for (String section : system.sections().values()) {
+            if (section != null) {
+                chars += section.length();
+            }
+        }
+        if (!system.toolsAdded().isEmpty()) {
+            ArrayNode tools = JsonNodeFactory.instance.arrayNode();
+            for (Tool tool : system.toolsAdded()) {
+                tools.addObject().put("name", tool.name()).put("description", tool.description())
+                        .set("parameters", tool.parameters());
+            }
+            chars += tools.toString().length();
+        }
+        return chars;
+    }
+
+    private static long contentChars(List<UserContent> content) {
+        long chars = 0;
+        for (UserContent block : content) {
+            chars += switch (block) {
+                case TextContent text -> text.text().length();
+                case ImageContent image -> IMAGE_CHARS;
+            };
+        }
+        return chars;
+    }
+
+    private static long assistantChars(List<AssistantContent> content) {
+        long chars = 0;
+        for (AssistantContent block : content) {
+            chars += switch (block) {
+                case TextContent text -> text.text().length();
+                case ThinkingContent thinking -> thinking.thinking().length();
+                case ToolCall call -> call.name().length() + call.arguments().toString().length();
+            };
+        }
+        return chars;
+    }
+}

@@ -21,8 +21,11 @@ import java.util.Map;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
-/** Resolves the branch that ends at a leaf into the agent's context, as Pi's {@code buildSessionContext} does. */
-final class SessionContexts {
+/**
+ * Resolves the branch that ends at a leaf into the agent's context, as Pi's {@code buildSessionContext} does.
+ * Compaction uses {@link #contextEntries} and {@link #messages} to see which entry each context message comes from.
+ */
+public final class SessionContexts {
 
     private SessionContexts() {}
 
@@ -67,9 +70,13 @@ final class SessionContexts {
     /**
      * The entries of the context. After a compaction the list starts with the newest compaction entry, then
      * the kept entries before it from {@code firstKeptEntryId} on (minus system messages, which the
-     * compaction's own system message replaces), then everything after it.
+     * compaction's own system message replaces), then everything after it. An older compaction inside the kept
+     * range stays in the list but adds nothing to the context.
+     *
+     * @param path the entries from the root down to the leaf
+     * @return the entries whose messages make up the context, in order
      */
-    static List<SessionEntry> contextEntries(List<SessionEntry> path) {
+    public static List<SessionEntry> contextEntries(List<SessionEntry> path) {
         int compactionIndex = -1;
         for (int i = 0; i < path.size(); i++) {
             if (path.get(i) instanceof CompactionEntry) {
@@ -94,8 +101,13 @@ final class SessionContexts {
         return result;
     }
 
-    /** What one entry adds to the context; state entries add nothing. */
-    static List<AgentMessage> messages(SessionEntry entry) {
+    /**
+     * What one entry adds to the context; state entries add nothing.
+     *
+     * @param entry the entry
+     * @return its messages
+     */
+    public static List<AgentMessage> messages(SessionEntry entry) {
         return switch (entry) {
             case MessageEntry e -> List.of(e.message());
             case CustomMessageEntry e -> List.of(new CodingMessage.CustomMessage(

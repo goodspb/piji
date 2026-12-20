@@ -55,7 +55,7 @@ final class SessionForks {
             case ModelChangeEntry e -> new ModelChangeEntry(e.id(), parent, e.timestamp(), e.provider(), e.modelId());
             case CompactionEntry e -> new CompactionEntry(e.id(), parent, e.timestamp(), e.summary(),
                     replacementForLabel.getOrDefault(e.firstKeptEntryId(), e.firstKeptEntryId()), e.tokensBefore(),
-                    e.systemMessage());
+                    e.systemMessage(), e.details());
             case BranchSummaryEntry e -> new BranchSummaryEntry(e.id(), parent, e.timestamp(), e.fromId(), e.summary());
             case CustomEntry e -> new CustomEntry(e.id(), parent, e.timestamp(), e.customType(), e.data());
             case CustomMessageEntry e -> new CustomMessageEntry(e.id(), parent, e.timestamp(), e.customType(),

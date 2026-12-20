@@ -80,10 +80,13 @@ public sealed interface SessionEntry {
      * @param firstKeptEntryId the first entry the context still holds
      * @param tokensBefore the context size before compaction
      * @param systemMessage the complete prompt and tool state at this point, if recorded
+     * @param details data about the compaction that the model does not see; piji's own compactions record the
+     *     files read and modified ({@code readFiles}, {@code modifiedFiles}), so the next one can carry them on
      */
     record CompactionEntry(
             String id, @Nullable String parentId, Instant timestamp, String summary, String firstKeptEntryId,
-            long tokensBefore, @Nullable SystemMessage systemMessage) implements SessionEntry {}
+            long tokensBefore, @Nullable SystemMessage systemMessage, @Nullable JsonNode details)
+            implements SessionEntry {}
 
     /**
      * The summary of the branch the conversation left when it moved to this entry's parent.
