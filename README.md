@@ -53,6 +53,11 @@ In interactive mode, type `/help` for the commands (`/model`, `/tree`, `/fork`, 
 `~/.piji` and from each directory between the filesystem root and the working directory. Sessions are saved under
 `~/.piji/sessions/`.
 
+Skills follow the [Agent Skills](https://agentskills.io) standard: put a `SKILL.md` with a `name` and a
+`description` in its frontmatter under `~/.piji/skills/<name>/` or `.piji/skills/<name>/`. piji lists each skill's
+name, description and path in the system prompt, and the model reads the file when a task matches. `--skill <path>`
+loads more; `--no-skills` skips the default directories.
+
 When the conversation nears the model's context window, piji summarizes the older part and keeps the recent
 messages, as Pi does; `/compact` does it on demand. Tune it in `~/.piji/settings.json` or `.piji/settings.json`:
 
@@ -68,7 +73,7 @@ piji is library-first. The CLI sits on top of three modules you can use on their
 |---|---|
 | `piji-ai` | Streaming LLM API: messages, providers (Anthropic, OpenAI-compatible), model registry, tool schemas |
 | `piji-agent` | The agent loop: tool calls, steering and follow-up messages, abort, events |
-| `piji-coding-agent` | Coding tools, system prompt, context files, settings and sessions |
+| `piji-coding-agent` | Coding tools, system prompt, context files, skills, settings, sessions and compaction |
 
 [`examples/minimal-agent`](examples/minimal-agent) shows a hand-written agent loop on `piji-ai`. The libraries
 are not published to Maven Central yet.

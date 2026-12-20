@@ -409,6 +409,39 @@ class CliTest {
     }
 
     @Test
+    void skillsGoIntoTheSystemPromptAndNoSkillsKeepsOnlyExplicitOnes() throws Exception {
+        writeFile(cwd.resolve(".piji/skills/project-skill/SKILL.md"), """
+                ---
+                name: project-skill
+                description: >
+                  Project skill,
+                  folded.
+                metadata:
+                  author: someone
+                ---
+                Body.""");
+        writeFile(home.resolve(".piji/skills/broken/SKILL.md"), "---\ndescription: [oops\n---\n");
+        writeFile(cwd.resolve("extra/SKILL.md"), "---\nname: extra\ndescription: Extra skill.\n---\n");
+        enqueue(FauxProvider.text("one"));
+        enqueue(FauxProvider.text("two"));
+
+        assertThat(run("-p", "--skill", "extra", "--model", "faux/faux-1", "hi")).isZero();
+        String prompt = Transcripts.systemText(
+                Transcripts.currentSystemMessage(requests.get(0).messages()).orElseThrow());
+        assertThat(prompt).contains("<name>extra</name>").contains("<name>project-skill</name>")
+                .contains("<description>Project skill, folded.\n</description>")
+                .contains("<location>" + cwd.resolve(".piji/skills/project-skill/SKILL.md") + "</location>");
+        assertThat(prompt.indexOf("<name>extra</name>")).isLessThan(prompt.indexOf("<name>project-skill</name>"));
+        assertThat(err()).contains("Warning: Skill " + home.resolve(".piji/skills/broken/SKILL.md")
+                + ": expected ',' or ']', but got <stream end> at line 1");
+
+        assertThat(run("-p", "-ns", "--skill", "extra", "--model", "faux/faux-1", "hi")).isZero();
+        String without = Transcripts.systemText(
+                Transcripts.currentSystemMessage(requests.get(1).messages()).orElseThrow());
+        assertThat(without).contains("<name>extra</name>").doesNotContain("project-skill");
+    }
+
+    @Test
     void httpProxySettingFillsUnsetProxyVariables() {
         Map<String, String> vars = Map.of("HTTPS_PROXY", "http://env:1", "OTHER", "x");
         UnaryOperator<@Nullable String> env = Cli.withProxy(vars::get, "http://setting:2");

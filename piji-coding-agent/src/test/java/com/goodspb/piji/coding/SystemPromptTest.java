@@ -10,6 +10,7 @@ import com.goodspb.piji.ai.SystemMessage;
 import com.goodspb.piji.ai.Transcripts;
 import com.goodspb.piji.ai.provider.FauxProvider;
 import com.goodspb.piji.ai.schema.Schema;
+import com.goodspb.piji.coding.resources.Skill;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -149,6 +150,31 @@ class SystemPromptTest {
                 Use tabs.
                 </project_instructions>
                 </project_context>""");
+    }
+
+    @Test
+    void skillsComeAfterProjectContextOnlyWhenAToolCanReadThem() {
+        var skill = new Skill("demo", "A demo.", Path.of("/s/demo/SKILL.md"), Path.of("/s/demo"),
+                Skill.Source.PROJECT, false);
+        var prompt = SystemPrompt.of(CWD).withSkills(List.of(skill)).withModel(FauxProvider.SCRIPTED)
+                .withContextFiles(List.of(new SystemPrompt.ContextFile("/work/project/AGENTS.md", "Use tabs.")));
+
+        var withRead = prompt.withTools(CodingTools.defaults()).sections();
+        assertThat(withRead.sequencedKeySet())
+                .containsSubsequence("project_context", "skills", "model", "cwd");
+        assertThat(withRead.get("skills")).startsWith("<skills>\nThe following skills provide")
+                .contains("Use the read tool").contains("<location>/s/demo/SKILL.md</location>")
+                .endsWith("</available_skills>\n</skills>");
+
+        var bashOnly = prompt.withTools(List.of(new FakeTool("bash", "", List.of()))).sections();
+        assertThat(bashOnly.get("skills")).contains("Use bash to load");
+
+        var customWithRead = prompt.withTools(CodingTools.defaults()).withCustomPrompt("Custom.").sections();
+        assertThat(customWithRead).containsKey("skills");
+
+        assertThat(prompt.sections()).doesNotContainKey("skills");
+        assertThat(prompt.withTools(CodingTools.defaults()).withSkills(List.of()).sections())
+                .doesNotContainKey("skills");
     }
 
     @Test

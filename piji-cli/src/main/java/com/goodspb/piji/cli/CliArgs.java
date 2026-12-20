@@ -24,6 +24,8 @@ import picocli.CommandLine.ParseResult;
  * @param appendSystemPrompt text appended to the system prompt, or {@code null}
  * @param apiKey the API key for the model's provider, or {@code null}
  * @param noContextFiles whether to skip loading {@code AGENTS.md} and {@code CLAUDE.md} files
+ * @param skills skill files or directories given with {@code --skill}, loaded even with {@code --no-skills}
+ * @param noSkills whether to skip the default skill directories
  * @param continueSession whether to continue the most recent session of the working directory
  * @param resume whether to pick a session to resume when interactive mode starts
  * @param session a session file path, or a session id or id prefix, to open; or {@code null}
@@ -45,6 +47,8 @@ record CliArgs(
         @Nullable String appendSystemPrompt,
         @Nullable String apiKey,
         boolean noContextFiles,
+        List<String> skills,
+        boolean noSkills,
         boolean continueSession,
         boolean resume,
         @Nullable String session,
@@ -65,6 +69,7 @@ record CliArgs(
 
     CliArgs {
         tools = tools == null ? null : List.copyOf(tools);
+        skills = List.copyOf(skills);
         fileArgs = List.copyOf(fileArgs);
         messages = List.copyOf(messages);
     }
@@ -98,6 +103,10 @@ record CliArgs(
         spec.addOption(option("--append-system-prompt", "<text>", "Append text to the system prompt"));
         spec.addOption(option("--api-key", "<key>", "API key for the model's provider"));
         spec.addOption(flag("Disable AGENTS.md and CLAUDE.md discovery and loading", "-nc", "--no-context-files"));
+        spec.addOption(OptionSpec.builder("--skill").paramLabel("<path>").arity("1").type(List.class)
+                .auxiliaryTypes(String.class).description("Load a skill file or directory (can be used multiple times)")
+                .build());
+        spec.addOption(flag("Disable skills discovery and loading", "-ns", "--no-skills"));
         spec.addOption(flag("Continue the most recent session for the current directory", "-c", "--continue"));
         spec.addOption(flag("Pick a session to resume", "-r", "--resume"));
         spec.addOption(option("--session", "<path|id>", "Use a specific session file, or a session id or prefix"));
@@ -153,6 +162,8 @@ record CliArgs(
                 result.matchedOptionValue("--append-system-prompt", null),
                 result.matchedOptionValue("--api-key", null),
                 result.hasMatchedOption("--no-context-files"),
+                result.matchedOptionValue("--skill", List.<String>of()),
+                result.hasMatchedOption("--no-skills"),
                 result.hasMatchedOption("--continue"),
                 result.hasMatchedOption("--resume"),
                 result.matchedOptionValue("--session", null),

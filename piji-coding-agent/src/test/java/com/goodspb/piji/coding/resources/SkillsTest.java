@@ -193,4 +193,32 @@ class SkillsTest {
         assertThat(result.skills()).extracting(Skill::name).containsExactly("shared");
         assertThat(result.diagnostics()).isEmpty();
     }
+
+    @Test
+    void formatsSkillsAsAgentSkillsXmlWithoutHiddenOnes() {
+        var shown = new Skill("pdf-tools", "Read <PDF> & \"tables\" isn't hard.", Path.of("/s/pdf-tools/SKILL.md"),
+                Path.of("/s/pdf-tools"), Skill.Source.USER, false);
+        var hidden = new Skill("hidden", "Only by command.", Path.of("/s/hidden/SKILL.md"), Path.of("/s/hidden"),
+                Skill.Source.USER, true);
+
+        assertThat(Skills.formatForPrompt(List.of(shown, hidden), Skills.ReadTool.READ)).isEqualTo("""
+                The following skills provide specialized instructions for specific tasks.
+                Use the read tool to load a skill's file when the task matches its description.
+                Resolve relative paths against the skill's directory (parent of SKILL.md). Use absolute paths in \
+                tool calls.
+
+                <available_skills>
+                  <skill>
+                    <name>pdf-tools</name>
+                    <description>Read &lt;PDF&gt; &amp; &quot;tables&quot; isn&apos;t hard.</description>
+                    <location>/s/pdf-tools/SKILL.md</location>
+                  </skill>
+                </available_skills>""");
+        assertThat(Skills.formatForPrompt(List.of(shown), Skills.ReadTool.BASH))
+                .contains("Use bash to load a skill's file when the task matches its description.");
+        assertThat(Skills.formatForPrompt(List.of(shown), Skills.ReadTool.INDIRECT))
+                .contains("\nLoad a skill's file when the task matches its description.");
+        assertThat(Skills.formatForPrompt(List.of(hidden), Skills.ReadTool.READ)).isEmpty();
+        assertThat(Skills.formatForPrompt(List.of(), Skills.ReadTool.READ)).isEmpty();
+    }
 }

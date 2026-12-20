@@ -35,4 +35,15 @@ events=$(run --mode json --no-session --model faux/echo "hi")
 echo "$events" | head -n 1 | grep -q '"type":"session"' || fail "--mode json did not start with the session header"
 echo "$events" | grep -q '"type":"agent_end"' || fail "--mode json has no agent_end event"
 
+# Skills: frontmatter goes through snakeyaml-engine, and the skill lands in the system prompt in the session file.
+mkdir -p .piji/skills/demo "$work/home/.piji/skills/broken"
+printf -- '---\nname: demo\ndescription: >\n  A demo skill,\n  folded.\nmetadata:\n  author: smoke\n---\nBody.\n' \
+    >.piji/skills/demo/SKILL.md
+printf -- '---\ndescription: [oops\n---\n' >"$work/home/.piji/skills/broken/SKILL.md"
+warnings=$(run -p --model faux/echo "skills" 2>&1 >/dev/null)
+echo "$warnings" | grep -q "broken/SKILL.md: .* at line 1" || fail "no warning for the broken skill: '$warnings'"
+echo "$warnings" | grep -q "demo" && fail "warning for the valid skill: '$warnings'"
+grep -rq '<name>demo</name>' "$work/home/.piji/sessions" || fail "the demo skill is not in the system prompt"
+grep -rq 'A demo skill, folded.' "$work/home/.piji/sessions" || fail "the folded description was not parsed"
+
 echo "native smoke test passed: $version"

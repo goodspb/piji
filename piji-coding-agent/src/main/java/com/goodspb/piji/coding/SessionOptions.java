@@ -8,6 +8,8 @@ import com.goodspb.piji.ai.PijiAi;
 import com.goodspb.piji.ai.StreamOptions;
 import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.coding.compaction.CompactionSettings;
+import com.goodspb.piji.coding.resources.Skill;
+import com.goodspb.piji.coding.resources.Skills;
 import com.goodspb.piji.coding.session.SessionManager;
 import java.nio.file.Path;
 import java.util.List;
@@ -23,6 +25,7 @@ import org.jspecify.annotations.Nullable;
  * @param appendSystemPrompt text appended as the {@code addendum} section; empty for none
  * @param contextFiles project instructions shown in the {@code project_context} section, such as those found by
  *     {@link ContextFiles#load}
+ * @param skills skills listed in the {@code skills} section, such as those found by {@link Skills#load}
  * @param sessionManager where the conversation is kept; a session that already holds messages is continued
  * @param compaction when the context is compacted automatically, and how much of it is kept
  */
@@ -31,6 +34,7 @@ public record SessionOptions(
         @Nullable String customPrompt,
         String appendSystemPrompt,
         List<SystemPrompt.ContextFile> contextFiles,
+        List<Skill> skills,
         SessionManager sessionManager,
         CompactionSettings compaction) {
 
@@ -41,6 +45,7 @@ public record SessionOptions(
      * @param customPrompt a replacement preamble, or {@code null}
      * @param appendSystemPrompt addendum text
      * @param contextFiles project instructions
+     * @param skills skills
      * @param sessionManager the session store
      * @param compaction the compaction settings
      */
@@ -50,6 +55,7 @@ public record SessionOptions(
         Objects.requireNonNull(appendSystemPrompt, "appendSystemPrompt");
         Objects.requireNonNull(compaction, "compaction");
         contextFiles = List.copyOf(contextFiles);
+        skills = List.copyOf(skills);
     }
 
     /**
@@ -69,6 +75,7 @@ public record SessionOptions(
         private @Nullable String customPrompt;
         private String appendSystemPrompt = "";
         private List<SystemPrompt.ContextFile> contextFiles = List.of();
+        private List<Skill> skills = List.of();
         private @Nullable SessionManager sessionManager;
         private CompactionSettings compaction = CompactionSettings.DEFAULT;
 
@@ -177,6 +184,17 @@ public record SessionOptions(
         }
 
         /**
+         * Sets the skills. Default: none; the session does not search for skills itself.
+         *
+         * @param skills the skills, such as those found by {@link Skills#load}
+         * @return this builder
+         */
+        public Builder skills(List<Skill> skills) {
+            this.skills = List.copyOf(skills);
+            return this;
+        }
+
+        /**
          * Sets where the conversation is kept. Default: {@link SessionManager#inMemory} for the working
          * directory.
          *
@@ -209,7 +227,8 @@ public record SessionOptions(
         public SessionOptions build() {
             AgentOptions built = agent.build();
             SessionManager sessions = sessionManager != null ? sessionManager : SessionManager.inMemory(built.cwd());
-            return new SessionOptions(built, customPrompt, appendSystemPrompt, contextFiles, sessions, compaction);
+            return new SessionOptions(built, customPrompt, appendSystemPrompt, contextFiles, skills, sessions,
+                    compaction);
         }
     }
 }

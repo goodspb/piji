@@ -91,7 +91,8 @@ public final class AgentSession {
                 .withTools(agentOptions.tools())
                 .withCustomPrompt(options.customPrompt())
                 .withAppendSystemPrompt(options.appendSystemPrompt())
-                .withContextFiles(options.contextFiles());
+                .withContextFiles(options.contextFiles())
+                .withSkills(options.skills());
         var session = new AgentSession(agentOptions, prompt, options);
         Agent agent = session.agent;
         SessionManager sessions = options.sessionManager();

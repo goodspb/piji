@@ -3,6 +3,7 @@ package com.goodspb.piji.coding;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.goodspb.piji.agent.AgentMessage;
 import com.goodspb.piji.agent.AgentTool;
 import com.goodspb.piji.agent.LlmMessage;
 import com.goodspb.piji.agent.ToolContext;
@@ -23,8 +24,10 @@ import com.goodspb.piji.ai.schema.Schema;
 import com.goodspb.piji.coding.CompactionEvent.Reason;
 import com.goodspb.piji.coding.compaction.CompactionException;
 import com.goodspb.piji.coding.compaction.CompactionSettings;
+import com.goodspb.piji.coding.compaction.ContextTokens;
 import com.goodspb.piji.coding.session.SessionEntry;
 import com.goodspb.piji.coding.session.SessionEntry.CompactionEntry;
+import com.goodspb.piji.coding.session.SessionManager;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -262,5 +265,64 @@ class AgentSessionCompactionTest {
         session.prompt(tokens(2000)).join();
         assertThat(events).isEmpty();
         assertThat(session.state().messages()).noneMatch(CodingMessage.CompactionSummary.class::isInstance);
+    }
+
+    /**
+     * M5 acceptance: a conversation several times longer than the context window keeps going. It is compacted
+     * again and again, each summary updating the previous one, no request ever exceeds the window, and the
+     * session file reopens to the compacted context.
+     */
+    @Test
+    void aConversationLongerThanTheWindowIsCompactedAndContinues() {
+        var sessions = SessionManager.create(dir, dir.resolve("sessions"));
+        var session = AgentSession.create(SessionOptions.builder(SMALL)
+                .ai(PijiAi.builder().provider(faux).build())
+                .cwd(dir)
+                .tools(List.of())
+                .customPrompt("You are a test.")
+                .compaction(new CompactionSettings(true, 1000, 800))
+                .sessionManager(sessions)
+                .build());
+        session.subscribeCompaction(events::add);
+        List<String> summaryPrompts = new CopyOnWriteArrayList<>();
+        for (int i = 0; i < 200; i++) {
+            faux.enqueue((context, model) -> {
+                requests.add(context);
+                String last = lastUserText(context);
+                if (last.startsWith("<conversation>")) {
+                    summaryPrompts.add(last);
+                    return FauxProvider.text("## Goal\nKeep talking. " + tokens(100));
+                }
+                return FauxProvider.text("answer to " + last.substring(0, last.indexOf(':')) + " " + tokens(100));
+            });
+        }
+
+        int turns = 30;
+        for (int turn = 1; turn <= turns; turn++) {
+            session.prompt("turn " + turn + ": " + tokens(300)).join();
+        }
+
+        // 30 turns of about 400 tokens are three times the 4000-token window.
+        var ends = events.stream().filter(CompactionEvent.End.class::isInstance)
+                .map(CompactionEvent.End.class::cast).toList();
+        assertThat(ends).hasSizeGreaterThanOrEqualTo(3).allSatisfy(end -> {
+            assertThat(end.result()).isNotNull();
+            assertThat(end.errorMessage()).isNull();
+        });
+        assertThat(summaryPrompts).hasSize(ends.size());
+        assertThat(summaryPrompts.subList(1, summaryPrompts.size()))
+                .allSatisfy(prompt -> assertThat(prompt).contains("<previous-summary>\n## Goal"));
+        for (Context request : requests) {
+            long size = request.messages().stream().mapToLong(m -> ContextTokens.estimate(AgentMessage.of(m))).sum();
+            assertThat(size).isLessThan(SMALL.contextWindow());
+        }
+        assertThat(assistantTexts(session).getLast()).startsWith("answer to turn 30 ");
+
+        var reopened = SessionManager.open(sessions.sessionFile(), dir, dir.resolve("sessions"));
+        List<AgentMessage> context = reopened.buildContext().messages();
+        assertThat(context).element(1).isInstanceOf(CodingMessage.CompactionSummary.class);
+        assertThat(context.getLast()).isInstanceOfSatisfying(LlmMessage.class, last -> assertThat(
+                ((AssistantMessage) last.message()).text()).startsWith("answer to turn 30 "));
+        assertThat(ContextTokens.sum(context)).isLessThan(SMALL.contextWindow());
     }
 }

@@ -195,6 +195,57 @@ public final class Skills {
         return new LoadResult(List.of(skill), diagnostics);
     }
 
+    /** The tool the model loads a skill's file with, named in the prompt's instructions. */
+    public enum ReadTool {
+        /** The read tool. */
+        READ,
+        /** The bash tool. */
+        BASH,
+        /** A reader reachable only through another tool; no tool is named. */
+        INDIRECT
+    }
+
+    /**
+     * Formats skills for the system prompt's {@code skills} section, a port of Pi's
+     * {@code formatSkillsForPrompt}: a short instruction, then each skill's name, description and location in
+     * the Agent Skills XML format. Skills with {@link Skill#disableModelInvocation()} are left out.
+     *
+     * @param skills the skills
+     * @param readTool the tool the instructions tell the model to load skill files with
+     * @return the section text, or an empty string when no skill is shown
+     */
+    public static String formatForPrompt(List<Skill> skills, ReadTool readTool) {
+        List<Skill> visible = skills.stream().filter(skill -> !skill.disableModelInvocation()).toList();
+        if (visible.isEmpty()) {
+            return "";
+        }
+        var lines = new ArrayList<String>();
+        lines.add("The following skills provide specialized instructions for specific tasks.");
+        lines.add(switch (readTool) {
+            case READ -> "Use the read tool to load a skill's file when the task matches its description.";
+            case BASH -> "Use bash to load a skill's file when the task matches its description.";
+            case INDIRECT -> "Load a skill's file when the task matches its description.";
+        });
+        lines.add("Resolve relative paths against the skill's directory (parent of SKILL.md)."
+                + " Use absolute paths in tool calls.");
+        lines.add("");
+        lines.add("<available_skills>");
+        for (Skill skill : visible) {
+            lines.add("  <skill>");
+            lines.add("    <name>" + escapeXml(skill.name()) + "</name>");
+            lines.add("    <description>" + escapeXml(skill.description()) + "</description>");
+            lines.add("    <location>" + escapeXml(skill.filePath().toString()) + "</location>");
+            lines.add("  </skill>");
+        }
+        lines.add("</available_skills>");
+        return String.join("\n", lines);
+    }
+
+    private static String escapeXml(String text) {
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+                .replace("'", "&apos;");
+    }
+
     /**
      * Checks a name against the Agent Skills standard.
      *

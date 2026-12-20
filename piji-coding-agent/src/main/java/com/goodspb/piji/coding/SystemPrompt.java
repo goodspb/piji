@@ -2,6 +2,8 @@ package com.goodspb.piji.coding;
 
 import com.goodspb.piji.agent.AgentTool;
 import com.goodspb.piji.ai.Model;
+import com.goodspb.piji.coding.resources.Skill;
+import com.goodspb.piji.coding.resources.Skills;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -20,8 +22,8 @@ import org.jspecify.annotations.Nullable;
  * <p>The prompt is an ordered set of sections stored in the transcript's system messages. {@code preamble}
  * is plain text; every other section is wrapped in a tag of its own name, such as {@code <cwd>...</cwd>},
  * so the model can match a later update to it. Sections in order: {@code preamble}, {@code tools},
- * {@code rules}, {@code addendum}, {@code project_context}, {@code model}, {@code cwd}. The current date is
- * left out, as in Pi, so the prompt stays stable and a prompt cache stays valid.
+ * {@code rules}, {@code addendum}, {@code project_context}, {@code skills}, {@code model}, {@code cwd}. The
+ * current date is left out, as in Pi, so the prompt stays stable and a prompt cache stays valid.
  *
  * @param cwd the working directory
  * @param tools the active tools; those that are {@link CodingTool}s with a snippet are listed, and their
@@ -31,6 +33,8 @@ import org.jspecify.annotations.Nullable;
  * @param appendSystemPrompt text for the {@code addendum} section; empty for none
  * @param guidelines extra rules added after the tools' guidelines
  * @param contextFiles project instruction files, in order
+ * @param skills skills listed in the {@code skills} section when a {@code read} or {@code bash} tool is active,
+ *     even with a custom prompt, as in Pi
  * @param model the model the prompt is sent to, or {@code null} to leave the {@code model} section out
  */
 public record SystemPrompt(
@@ -40,6 +44,7 @@ public record SystemPrompt(
         String appendSystemPrompt,
         List<String> guidelines,
         List<ContextFile> contextFiles,
+        List<Skill> skills,
         @Nullable Model model) {
 
     /** The default preamble. */
@@ -57,6 +62,7 @@ public record SystemPrompt(
      * @param appendSystemPrompt addendum text
      * @param guidelines extra rules
      * @param contextFiles project instruction files
+     * @param skills skills
      * @param model the model, or {@code null}
      */
     public SystemPrompt {
@@ -65,6 +71,7 @@ public record SystemPrompt(
         tools = List.copyOf(tools);
         guidelines = List.copyOf(guidelines);
         contextFiles = List.copyOf(contextFiles);
+        skills = List.copyOf(skills);
     }
 
     /**
@@ -74,7 +81,7 @@ public record SystemPrompt(
      * @return the prompt inputs
      */
     public static SystemPrompt of(Path cwd) {
-        return new SystemPrompt(cwd, List.of(), null, "", List.of(), List.of(), null);
+        return new SystemPrompt(cwd, List.of(), null, "", List.of(), List.of(), List.of(), null);
     }
 
     /**
@@ -85,7 +92,7 @@ public record SystemPrompt(
      */
     public SystemPrompt withTools(List<? extends AgentTool> tools) {
         return new SystemPrompt(cwd, List.copyOf(tools), customPrompt, appendSystemPrompt, guidelines,
-                contextFiles, model);
+                contextFiles, skills, model);
     }
 
     /**
@@ -95,7 +102,7 @@ public record SystemPrompt(
      * @return the new prompt inputs
      */
     public SystemPrompt withCustomPrompt(@Nullable String customPrompt) {
-        return new SystemPrompt(cwd, tools, customPrompt, appendSystemPrompt, guidelines, contextFiles, model);
+        return new SystemPrompt(cwd, tools, customPrompt, appendSystemPrompt, guidelines, contextFiles, skills, model);
     }
 
     /**
@@ -105,7 +112,7 @@ public record SystemPrompt(
      * @return the new prompt inputs
      */
     public SystemPrompt withAppendSystemPrompt(String appendSystemPrompt) {
-        return new SystemPrompt(cwd, tools, customPrompt, appendSystemPrompt, guidelines, contextFiles, model);
+        return new SystemPrompt(cwd, tools, customPrompt, appendSystemPrompt, guidelines, contextFiles, skills, model);
     }
 
     /**
@@ -115,7 +122,7 @@ public record SystemPrompt(
      * @return the new prompt inputs
      */
     public SystemPrompt withGuidelines(List<String> guidelines) {
-        return new SystemPrompt(cwd, tools, customPrompt, appendSystemPrompt, guidelines, contextFiles, model);
+        return new SystemPrompt(cwd, tools, customPrompt, appendSystemPrompt, guidelines, contextFiles, skills, model);
     }
 
     /**
@@ -125,7 +132,17 @@ public record SystemPrompt(
      * @return the new prompt inputs
      */
     public SystemPrompt withContextFiles(List<ContextFile> contextFiles) {
-        return new SystemPrompt(cwd, tools, customPrompt, appendSystemPrompt, guidelines, contextFiles, model);
+        return new SystemPrompt(cwd, tools, customPrompt, appendSystemPrompt, guidelines, contextFiles, skills, model);
+    }
+
+    /**
+     * Returns a copy with other skills.
+     *
+     * @param skills the skills, such as those found by {@link Skills#load}
+     * @return the new prompt inputs
+     */
+    public SystemPrompt withSkills(List<Skill> skills) {
+        return new SystemPrompt(cwd, tools, customPrompt, appendSystemPrompt, guidelines, contextFiles, skills, model);
     }
 
     /**
@@ -135,7 +152,7 @@ public record SystemPrompt(
      * @return the new prompt inputs
      */
     public SystemPrompt withModel(@Nullable Model model) {
-        return new SystemPrompt(cwd, tools, customPrompt, appendSystemPrompt, guidelines, contextFiles, model);
+        return new SystemPrompt(cwd, tools, customPrompt, appendSystemPrompt, guidelines, contextFiles, skills, model);
     }
 
     /**
@@ -158,6 +175,10 @@ public record SystemPrompt(
         }
         if (!contextFiles.isEmpty()) {
             body.put("project_context", projectContext());
+        }
+        String skillsSection = skillsSection();
+        if (!skillsSection.isEmpty()) {
+            body.put("skills", skillsSection);
         }
         if (model != null) {
             body.put("model", modelLine(model));
@@ -229,6 +250,16 @@ public record SystemPrompt(
         if (!trimmed.isEmpty()) {
             rules.add(trimmed);
         }
+    }
+
+    /** Pi's rule: the skills are listed only when a tool can read their files, preferring read over bash. */
+    private String skillsSection() {
+        Set<String> names = new LinkedHashSet<>();
+        tools.forEach(tool -> names.add(tool.name()));
+        if (skills.isEmpty() || !(names.contains("read") || names.contains("bash"))) {
+            return "";
+        }
+        return Skills.formatForPrompt(skills, names.contains("read") ? Skills.ReadTool.READ : Skills.ReadTool.BASH);
     }
 
     private String projectContext() {

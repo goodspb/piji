@@ -13,6 +13,8 @@ import com.goodspb.piji.coding.ContextFiles;
 import com.goodspb.piji.coding.FileArguments;
 import com.goodspb.piji.coding.SessionOptions;
 import com.goodspb.piji.coding.Settings;
+import com.goodspb.piji.coding.resources.Skill;
+import com.goodspb.piji.coding.resources.Skills;
 import com.goodspb.piji.coding.session.SessionContext;
 import com.goodspb.piji.coding.session.SessionContext.ModelRef;
 import com.goodspb.piji.coding.session.SessionEntry;
@@ -232,9 +234,20 @@ final class Cli {
                 .appendSystemPrompt(args.appendSystemPrompt() == null ? "" : args.appendSystemPrompt())
                 .contextFiles(args.noContextFiles() ? List.of()
                         : ContextFiles.load(environment.cwd(), config.agentDir(), config.warn()))
+                .skills(skills(args, config))
                 .sessionManager(sessions)
                 .compaction(settings.compaction())
                 .build();
+    }
+
+    /** Pi's resource loader: {@code --skill} paths first, then the default directories unless {@code --no-skills}. */
+    private List<Skill> skills(CliArgs args, Config config) {
+        if (args.noSkills() && args.skills().isEmpty()) {
+            return List.of();
+        }
+        Skills.LoadResult result = Skills.load(environment.cwd(), config.agentDir(), args.skills(), !args.noSkills());
+        result.diagnostics().forEach(diagnostic -> config.warn().accept(diagnostic.format("Skill")));
+        return result.skills();
     }
 
     /**
