@@ -123,10 +123,12 @@ public final class GoogleRequest {
     // ---- thinking ------------------------------------------------------------------------------------
 
     /**
-     * Newer models take a thinking level, Gemini 2.5 a token budget. Off is a zero budget; pi turns models
-     * that cannot stop thinking down to their lowest level instead, using per-model data piji does not have.
+     * The requested level is first clamped to the model's levels, so a model that cannot stop thinking gets
+     * its lowest level instead of off, as in pi. Newer models take a thinking level, Gemini 2.5 a token
+     * budget, and off is a zero budget.
      */
-    private static ObjectNode thinkingConfig(Model model, ThinkingLevel level) {
+    private static ObjectNode thinkingConfig(Model model, ThinkingLevel requested) {
+        ThinkingLevel level = model.clampThinking(requested);
         ObjectNode config = Json.MAPPER.createObjectNode();
         if (level == ThinkingLevel.OFF) {
             config.put("thinkingBudget", 0);
@@ -152,17 +154,18 @@ public final class GoogleRequest {
                 || GEMMA_4.matcher(id).find();
     }
 
-    /** Levels above high map to high until models carry their own mapping. */
+    /** Gemini has no level above {@code XHIGH}, so {@code max} is sent as that. */
     private static String thinkingLevel(ThinkingLevel level) {
         return switch (level) {
             case OFF, MINIMAL -> "MINIMAL";
             case LOW -> "LOW";
             case MEDIUM -> "MEDIUM";
-            case HIGH, XHIGH, MAX -> "HIGH";
+            case HIGH -> "HIGH";
+            case XHIGH, MAX -> "XHIGH";
         };
     }
 
-    /** The Gemini 2.5 budget for a level, or -1 (the model decides) for other models. */
+    /** The Gemini 2.5 budget for a level, or -1 (the model decides) for other models; budgets stop at high. */
     private static int thinkingBudget(String modelId, ThinkingLevel level) {
         int index = switch (level) {
             case OFF, MINIMAL -> 0;

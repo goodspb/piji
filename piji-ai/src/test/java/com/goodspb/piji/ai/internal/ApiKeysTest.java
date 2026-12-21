@@ -11,6 +11,7 @@ class ApiKeysTest {
     void envVarIsDerivedFromTheProviderId() {
         assertThat(ApiKeys.envVar("anthropic")).isEqualTo("ANTHROPIC_API_KEY");
         assertThat(ApiKeys.envVar("llama-cpp")).isEqualTo("LLAMA_CPP_API_KEY");
+        assertThat(ApiKeys.envVar("google")).isEqualTo("GEMINI_API_KEY");
     }
 
     @Test

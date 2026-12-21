@@ -37,7 +37,8 @@ class ModelRegistryTest {
 
         @Test
         void hasTheCatalogProviders() {
-            for (String provider : List.of("anthropic", "openai", "deepseek", "dashscope", "moonshot", "openrouter")) {
+            for (String provider : List.of("anthropic", "openai", "google", "deepseek", "dashscope", "moonshot",
+                    "openrouter")) {
                 assertThat(registry.byProvider(provider)).as(provider).isNotEmpty();
             }
         }
@@ -57,6 +58,15 @@ class ModelRegistryTest {
                 assertThat(model.maxTokens()).as(model.id()).isPositive().isLessThanOrEqualTo(model.contextWindow());
                 assertThat(model.input()).as(model.id()).contains(InputType.TEXT);
             }
+        }
+
+        @Test
+        void geminiModelsCarryTheirThinkingLevels() {
+            var argon = registry.find("google", "gemini-4-argon").orElseThrow();
+            assertThat(argon.api()).isEqualTo(Api.GOOGLE_GENERATIVE_AI);
+            assertThat(argon.thinkingLevels())
+                    .containsExactly(ThinkingLevel.LOW, ThinkingLevel.MEDIUM, ThinkingLevel.HIGH);
+            assertThat(registry.find("google", "gemini-2.5-flash").orElseThrow().supportedThinking()).isNull();
         }
 
         @Test
@@ -167,6 +177,18 @@ class ModelRegistryTest {
         }
 
         @Test
+        void thinkingLevelMapNarrowsTheLevels() {
+            var registry = base.withOverrides(json("""
+                    {"providers": {"x": {"api": "google-generative-ai", "baseUrl": "u", "models": [
+                      {"id": "m", "reasoning": true,
+                       "thinkingLevelMap": {"off": null, "minimal": null, "xhigh": "XHIGH", "max": null}}],
+                      "modelOverrides": {"m": {"thinkingLevelMap": {"high": null}}}}}}"""));
+
+            assertThat(registry.find("x", "m").orElseThrow().thinkingLevels())
+                    .containsExactly(ThinkingLevel.LOW, ThinkingLevel.MEDIUM, ThinkingLevel.XHIGH);
+        }
+
+        @Test
         void unknownFieldsAreIgnored() {
             var registry = base.withOverrides(json("""
                     {"$schema": "x", "providers": {"local": {"apiKey": "$KEY", "api": "anthropic-messages",
@@ -191,6 +213,10 @@ class ModelRegistryTest {
                     {"providers": {"x": {"api": "openai-completions", "baseUrl": "u",
                       "models": [{"id": "m", "contextWindow": -1}]}}}""")))
                     .hasMessage("models config: providers.x.models[0].contextWindow: expected a positive integer");
+            assertThatThrownBy(() -> base.withOverrides(json("""
+                    {"providers": {"x": {"api": "openai-completions", "baseUrl": "u",
+                      "models": [{"id": "m", "thinkingLevelMap": {"huge": "x"}}]}}}""")))
+                    .hasMessage("models config: providers.x.models[0].thinkingLevelMap.huge: unknown thinking level");
             assertThatThrownBy(() -> base.withOverrides(json("""
                     {"providers": {"anthropic": {"modelOverrides": {"claude-sonnet-5-5": {"cost": {"input": "cheap"}}}}}}""")))
                     .hasMessage("models config: providers.anthropic.modelOverrides.claude-sonnet-5-5.cost.input: "

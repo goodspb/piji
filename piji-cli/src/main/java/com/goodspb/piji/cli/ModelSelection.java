@@ -2,13 +2,13 @@ package com.goodspb.piji.cli;
 
 import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.ModelRegistry;
+import com.goodspb.piji.ai.PijiAi;
 import com.goodspb.piji.coding.Settings;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Predicate;
@@ -34,6 +34,7 @@ final class ModelSelection {
         var map = new LinkedHashMap<String, String>();
         map.put("anthropic", "claude-opus-5-5");
         map.put("openai", "gpt-6.2-sol");
+        map.put("google", "gemini-4-argon");
         map.put("deepseek", "deepseek-v4-pro");
         map.put("dashscope", "qwen3.8-max");
         map.put("moonshot", "kimi-k3.1-pro");
@@ -162,10 +163,10 @@ final class ModelSelection {
 
     /**
      * Tells whether the environment holds a provider's key, under the variable name piji-ai reads:
-     * {@code anthropic} reads {@code ANTHROPIC_API_KEY}.
+     * {@code anthropic} reads {@code ANTHROPIC_API_KEY}, {@code google} reads {@code GEMINI_API_KEY}.
      */
     static boolean hasEnvKey(String provider, UnaryOperator<@Nullable String> env) {
-        String value = env.apply(provider.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "_") + "_API_KEY");
+        String value = env.apply(PijiAi.apiKeyEnvVar(provider));
         return value != null && !value.isBlank();
     }
 }

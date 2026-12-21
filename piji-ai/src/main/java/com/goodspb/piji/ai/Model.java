@@ -1,8 +1,10 @@
 package com.goodspb.piji.ai;
 
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Description of a chat model and how to reach it.
@@ -19,6 +21,8 @@ import java.util.Set;
  * @param cost the prices
  * @param headers extra HTTP headers sent with every request
  * @param compat protocol quirks of this model
+ * @param supportedThinking the thinking levels the model accepts, or {@code null} for the default set; see
+ *     {@link #thinkingLevels()}
  */
 public record Model(
         String id,
@@ -32,10 +36,44 @@ public record Model(
         int maxTokens,
         ModelCost cost,
         Map<String, String> headers,
-        ModelCompat compat) {
+        ModelCompat compat,
+        @Nullable List<ThinkingLevel> supportedThinking) {
+
+    /** The thinking levels of a reasoning model that does not list its own: {@code off} through {@code high}. */
+    public static final List<ThinkingLevel> DEFAULT_THINKING_LEVELS = List.of(ThinkingLevel.OFF, ThinkingLevel.MINIMAL,
+            ThinkingLevel.LOW, ThinkingLevel.MEDIUM, ThinkingLevel.HIGH);
 
     /**
-     * Copies the collections into unmodifiable ones.
+     * Copies the collections into unmodifiable ones and sorts the thinking levels, lowest first.
+     *
+     * @param id the model id
+     * @param name a human-readable name
+     * @param provider the provider id
+     * @param api the wire protocol
+     * @param baseUrl the API base URL
+     * @param reasoning whether the model supports thinking
+     * @param input the accepted input kinds
+     * @param contextWindow the context window, in tokens
+     * @param maxTokens the maximum output, in tokens
+     * @param cost the prices
+     * @param headers extra HTTP headers
+     * @param compat protocol quirks
+     * @param supportedThinking the accepted thinking levels, or {@code null} for the default set
+     * @throws IllegalArgumentException if {@code supportedThinking} is empty
+     */
+    public Model {
+        input = Set.copyOf(input);
+        headers = Map.copyOf(headers);
+        if (supportedThinking != null) {
+            if (supportedThinking.isEmpty()) {
+                throw new IllegalArgumentException("supportedThinking must not be empty; use null for the default");
+            }
+            supportedThinking = List.copyOf(EnumSet.copyOf(supportedThinking));
+        }
+    }
+
+    /**
+     * Creates a model with the default thinking levels.
      *
      * @param id the model id
      * @param name a human-readable name
@@ -50,9 +88,21 @@ public record Model(
      * @param headers extra HTTP headers
      * @param compat protocol quirks
      */
-    public Model {
-        input = Set.copyOf(input);
-        headers = Map.copyOf(headers);
+    public Model(
+            String id,
+            String name,
+            String provider,
+            Api api,
+            String baseUrl,
+            boolean reasoning,
+            Set<InputType> input,
+            int contextWindow,
+            int maxTokens,
+            ModelCost cost,
+            Map<String, String> headers,
+            ModelCompat compat) {
+        this(id, name, provider, api, baseUrl, reasoning, input, contextWindow, maxTokens, cost, headers, compat,
+                null);
     }
 
     /**
@@ -83,7 +133,7 @@ public record Model(
             ModelCost cost,
             Map<String, String> headers) {
         this(id, name, provider, api, baseUrl, reasoning, input, contextWindow, maxTokens, cost, headers,
-                ModelCompat.DEFAULT);
+                ModelCompat.DEFAULT, null);
     }
 
     /**
@@ -94,7 +144,7 @@ public record Model(
      */
     public Model withBaseUrl(String baseUrl) {
         return new Model(id, name, provider, api, baseUrl, reasoning, input, contextWindow, maxTokens, cost,
-                headers, compat);
+                headers, compat, supportedThinking);
     }
 
     /**
@@ -105,7 +155,7 @@ public record Model(
      */
     public Model withCompat(ModelCompat compat) {
         return new Model(id, name, provider, api, baseUrl, reasoning, input, contextWindow, maxTokens, cost,
-                headers, compat);
+                headers, compat, supportedThinking);
     }
 
     /**
@@ -119,17 +169,17 @@ public record Model(
 
     /**
      * Returns the thinking levels this model can be set to, as Pi's {@code getSupportedThinkingLevels}: only
-     * {@code off} without reasoning, else {@code off} through {@code high}. Pi offers {@code xhigh} and
-     * {@code max} only to models that map them explicitly; piji's models do not, and providers send them as
-     * {@code high}.
+     * {@code off} without reasoning; else the model's own {@link #supportedThinking()}, as Pi's
+     * {@code thinkingLevelMap} narrows them; else {@code off} through {@code high}. Without a list of its own a
+     * model is not offered {@code xhigh} or {@code max}, and providers send them as {@code high}.
      *
      * @return the levels, lowest first
      */
     public List<ThinkingLevel> thinkingLevels() {
-        return reasoning
-                ? List.of(ThinkingLevel.OFF, ThinkingLevel.MINIMAL, ThinkingLevel.LOW, ThinkingLevel.MEDIUM,
-                        ThinkingLevel.HIGH)
-                : List.of(ThinkingLevel.OFF);
+        if (!reasoning) {
+            return List.of(ThinkingLevel.OFF);
+        }
+        return supportedThinking != null ? supportedThinking : DEFAULT_THINKING_LEVELS;
     }
 
     /**

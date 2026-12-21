@@ -26,7 +26,7 @@ Or download a binary from [Releases](https://github.com/goodspb/piji/releases). 
 piji reads API keys from environment variables named after the provider:
 
 ```sh
-export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY, DEEPSEEK_API_KEY, OPENROUTER_API_KEY, ...
+export ANTHROPIC_API_KEY=...   # or OPENAI_API_KEY, GEMINI_API_KEY, DEEPSEEK_API_KEY, ...
 ```
 
 You can also store keys in `~/.piji/auth.json`:
@@ -85,7 +85,7 @@ piji is library-first. The CLI sits on top of three modules you can use on their
 
 | Module | What it does |
 |---|---|
-| `piji-ai` | Streaming LLM API: messages, providers (Anthropic, OpenAI Responses, OpenAI-compatible), model registry, tool schemas |
+| `piji-ai` | Streaming LLM API: messages, providers (Anthropic, OpenAI Responses, Google Gemini, OpenAI-compatible), model registry, tool schemas |
 | `piji-agent` | The agent loop: tool calls, steering and follow-up messages, abort, events |
 | `piji-coding-agent` | Coding tools, system prompt, context files, skills, prompts, settings, sessions and compaction |
 

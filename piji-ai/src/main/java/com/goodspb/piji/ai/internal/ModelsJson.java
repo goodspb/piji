@@ -5,8 +5,11 @@ import com.goodspb.piji.ai.InputType;
 import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.ModelCompat;
 import com.goodspb.piji.ai.ModelCost;
+import com.goodspb.piji.ai.ThinkingLevel;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.SequencedMap;
 import java.util.Set;
@@ -23,6 +26,7 @@ import tools.jackson.databind.JsonNode;
  *     "models": [{"id": "...", "name": "...", "reasoning": true, "input": ["text", "image"],
  *                 "contextWindow": 128000, "maxTokens": 16384,
  *                 "cost": {"input": 3, "output": 15, "cacheRead": 0.3, "cacheWrite": 3.75},
+ *                 "thinkingLevelMap": {"off": null, "xhigh": "xhigh"},
  *                 "headers": {...}, "compat": {...}}],
  *     "modelOverrides": {"<model id>": {...the same fields, all optional...}}}}}
  * }</pre>
@@ -32,6 +36,11 @@ import tools.jackson.databind.JsonNode;
  * {@code api} and {@code baseUrl}, input {@code ["text"]}, a 128000-token window, 16384 output tokens and
  * no cost unless it says otherwise. {@code modelOverrides} change single fields of known models; ids that
  * are not known are skipped. Unknown fields, such as pi's {@code apiKey}, are ignored.
+ *
+ * <p>{@code thinkingLevelMap} narrows the thinking levels of a reasoning model, as in pi: a level set to
+ * {@code null} is not offered, and {@code xhigh} and {@code max} are offered only when set to a value. Piji
+ * keeps which levels are offered, not the values; providers choose the wire value of each level. In
+ * {@code modelOverrides} the map applies on top of the model's current levels.
  */
 public final class ModelsJson {
 
@@ -103,7 +112,7 @@ public final class ModelsJson {
                         model.id(), model.name(), model.provider(), model.api(),
                         baseUrl != null ? baseUrl : model.baseUrl(), model.reasoning(), model.input(),
                         model.contextWindow(), model.maxTokens(), model.cost(), merge(model.headers(), headers),
-                        compat(compat, model.compat(), path + ".compat")));
+                        compat(compat, model.compat(), path + ".compat"), model.supportedThinking()));
             }
 
             JsonNode list = node.path("models");
@@ -170,7 +179,8 @@ public final class ModelsJson {
                     positiveInt(entry, "maxTokens", DEFAULT_MAX_TOKENS, at),
                     cost(entry.path("cost"), ModelCost.FREE, at + ".cost"),
                     merge(providerHeaders, headers(entry, at)),
-                    compat);
+                    compat,
+                    thinkingLevels(entry, null, at));
         }
 
         private Model override(Model model, JsonNode entry, String at) {
@@ -192,7 +202,8 @@ public final class ModelsJson {
                     positiveInt(entry, "maxTokens", model.maxTokens(), at),
                     cost(entry.path("cost"), model.cost(), at + ".cost"),
                     merge(model.headers(), headers(entry, at)),
-                    compat(entry.path("compat"), model.compat(), at + ".compat"));
+                    compat(entry.path("compat"), model.compat(), at + ".compat"),
+                    thinkingLevels(entry, model.supportedThinking(), at));
         }
 
         // ---- fields ----------------------------------------------------------------------------------
@@ -299,6 +310,46 @@ public final class ModelsJson {
                     bool(node, "adaptiveThinking", fallback.adaptiveThinking(), at),
                     bool(node, "supportsTemperature", fallback.supportsTemperature(), at),
                     node.has("reasoningEffortOff") ? string(node, "reasoningEffortOff", at) : fallback.reasoningEffortOff());
+        }
+
+        /**
+         * Applies a {@code thinkingLevelMap} to a model's levels; {@code null} levels mean the default set.
+         * Returns the levels unchanged when there is no map.
+         */
+        private @Nullable List<ThinkingLevel> thinkingLevels(
+                JsonNode node, @Nullable List<ThinkingLevel> current, String at) {
+            JsonNode map = node.path("thinkingLevelMap");
+            if (map.isMissingNode() || map.isNull() || (map.isObject() && map.isEmpty())) {
+                return current;
+            }
+            if (!map.isObject()) {
+                throw error(at + ".thinkingLevelMap", "expected an object");
+            }
+            var levels = EnumSet.copyOf(current != null ? current : Model.DEFAULT_THINKING_LEVELS);
+            for (var entry : map.properties()) {
+                String field = at + ".thinkingLevelMap." + entry.getKey();
+                ThinkingLevel level = thinkingLevel(entry.getKey(), field);
+                JsonNode value = entry.getValue();
+                if (value.isNull()) {
+                    levels.remove(level);
+                } else if (value.isString()) {
+                    levels.add(level);
+                } else {
+                    throw error(field, "expected a string or null");
+                }
+            }
+            if (levels.isEmpty()) {
+                throw error(at + ".thinkingLevelMap", "leaves no thinking level");
+            }
+            return List.copyOf(levels);
+        }
+
+        private ThinkingLevel thinkingLevel(String name, String at) {
+            return switch (name) {
+                case "off", "minimal", "low", "medium", "high", "xhigh", "max" ->
+                        ThinkingLevel.valueOf(name.toUpperCase(Locale.ROOT));
+                default -> throw error(at, "unknown thinking level");
+            };
         }
 
         private Map<String, String> headers(JsonNode node, String at) {

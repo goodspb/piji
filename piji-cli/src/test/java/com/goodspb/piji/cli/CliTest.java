@@ -318,10 +318,18 @@ class CliTest {
                 .isEqualTo("gpt-6.2-sol");
         assertThat(ModelSelection.select(registry, "deepseek", null, Settings.EMPTY, withKeys::contains).id())
                 .isEqualTo("deepseek-v4-pro");
+        assertThat(ModelSelection.select(registry, "google", null, Settings.EMPTY, p -> true).id())
+                .isEqualTo("gemini-4-argon");
         assertThat(ModelSelection.select(registry, null, "claude-sonnet-5-5", Settings.EMPTY, p -> false).provider())
                 .isEqualTo("anthropic");
         assertThat(ModelSelection.select(registry, null, null, Settings.EMPTY, p -> true).id())
                 .isEqualTo("claude-opus-5-5");
+    }
+
+    @Test
+    void googleReadsGeminiApiKey() {
+        assertThat(ModelSelection.hasEnvKey("google", name -> name.equals("GEMINI_API_KEY") ? "g" : null)).isTrue();
+        assertThat(ModelSelection.hasEnvKey("google", name -> name.equals("GOOGLE_API_KEY") ? "g" : null)).isFalse();
     }
 
     @Test

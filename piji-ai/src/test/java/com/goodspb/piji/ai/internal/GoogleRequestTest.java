@@ -12,6 +12,7 @@ import com.goodspb.piji.ai.ImageContent;
 import com.goodspb.piji.ai.InputType;
 import com.goodspb.piji.ai.Message;
 import com.goodspb.piji.ai.Model;
+import com.goodspb.piji.ai.ModelCompat;
 import com.goodspb.piji.ai.ModelCost;
 import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.StreamOptions;
@@ -108,6 +109,22 @@ class GoogleRequestTest {
             assertThat(medium.at("/generationConfig/thinkingConfig")).isEqualTo(json("""
                     {"includeThoughts":true,"thinkingLevel":"MEDIUM"}"""));
             assertThat(xhigh.at("/generationConfig/thinkingConfig/thinkingLevel").asString()).isEqualTo("HIGH");
+        }
+
+        @Test
+        void levelsAreClampedToTheModel() {
+            var argon = new Model("gemini-4-argon", "M", "google", Api.GOOGLE_GENERATIVE_AI, "u", true,
+                    Set.of(InputType.TEXT), 1000, 100, ModelCost.FREE, Map.of(), ModelCompat.DEFAULT,
+                    List.of(ThinkingLevel.LOW, ThinkingLevel.MEDIUM, ThinkingLevel.HIGH, ThinkingLevel.XHIGH));
+
+            var off = build(argon, List.of(UserMessage.of("Hi")),
+                    StreamOptions.defaults().withThinking(ThinkingLevel.OFF));
+            var max = build(argon, List.of(UserMessage.of("Hi")),
+                    StreamOptions.defaults().withThinking(ThinkingLevel.MAX));
+
+            assertThat(off.at("/generationConfig/thinkingConfig")).isEqualTo(json("""
+                    {"includeThoughts":true,"thinkingLevel":"LOW"}"""));
+            assertThat(max.at("/generationConfig/thinkingConfig/thinkingLevel").asString()).isEqualTo("XHIGH");
         }
 
         @Test

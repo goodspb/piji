@@ -5,6 +5,7 @@ import com.goodspb.piji.ai.internal.EnvProxySelector;
 import com.goodspb.piji.ai.internal.Http;
 import com.goodspb.piji.ai.provider.AnthropicProvider;
 import com.goodspb.piji.ai.provider.FauxProvider;
+import com.goodspb.piji.ai.provider.GoogleProvider;
 import com.goodspb.piji.ai.provider.OpenAiCompletionsProvider;
 import com.goodspb.piji.ai.provider.OpenAiResponsesProvider;
 import java.net.ProxySelector;
@@ -68,6 +69,18 @@ public final class PijiAi {
         @Nullable ProxySelector jvmDefault = ProxySelector.getDefault();
         ProxySelector fallback = jvmDefault == null ? HttpClient.Builder.NO_PROXY : jvmDefault;
         return Http.newClient(EnvProxySelector.fromEnv(env, fallback));
+    }
+
+    /**
+     * Returns the environment variable the built-in providers read a provider's API key from: the provider id
+     * in upper case with {@code _API_KEY} appended, such as {@code ANTHROPIC_API_KEY}, except
+     * {@code GEMINI_API_KEY} for {@code google}.
+     *
+     * @param provider the provider id
+     * @return the variable name
+     */
+    public static String apiKeyEnvVar(String provider) {
+        return ApiKeys.envVar(provider);
     }
 
     /**
@@ -179,7 +192,8 @@ public final class PijiAi {
             return provider(new FauxProvider())
                     .provider(new AnthropicProvider())
                     .provider(new OpenAiCompletionsProvider())
-                    .provider(new OpenAiResponsesProvider());
+                    .provider(new OpenAiResponsesProvider())
+                    .provider(new GoogleProvider());
         }
 
         /**
@@ -195,7 +209,8 @@ public final class PijiAi {
             return provider(new FauxProvider())
                     .provider(new AnthropicProvider(client, env))
                     .provider(new OpenAiCompletionsProvider(client, env))
-                    .provider(new OpenAiResponsesProvider(client, env));
+                    .provider(new OpenAiResponsesProvider(client, env))
+                    .provider(new GoogleProvider(client, env));
         }
 
         /**
