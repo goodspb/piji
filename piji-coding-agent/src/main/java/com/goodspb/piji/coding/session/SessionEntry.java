@@ -36,7 +36,8 @@ public sealed interface SessionEntry {
     Instant timestamp();
 
     /**
-     * A transcript message: a model message or a {@link com.goodspb.piji.coding.CodingMessage.CustomMessage}.
+     * A transcript message: a model message, a {@link com.goodspb.piji.coding.CodingMessage.CustomMessage} or a
+     * {@link com.goodspb.piji.coding.CodingMessage.BashExecution}.
      *
      * @param id the entry id
      * @param parentId the parent id

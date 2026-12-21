@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.goodspb.piji.ai.AssistantMessage;
 import com.goodspb.piji.ai.Context;
 import com.goodspb.piji.ai.PijiAi;
+import com.goodspb.piji.ai.TextContent;
+import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.ai.provider.FauxProvider;
 import com.goodspb.piji.coding.AgentSession;
 import com.goodspb.piji.coding.SessionOptions;
@@ -278,5 +280,42 @@ class RpcModeTest {
 
         assertThat(exit.get(5, TimeUnit.SECONDS)).isZero();
         event("agent_end");
+    }
+
+    @Test
+    void bashStreamsItsOutputAndTheModelSeesItNextTime() throws Exception {
+        send("{\"id\":\"b\",\"type\":\"bash\",\"command\":\"echo hello\"}");
+        JsonNode update = event("bash_execution_update");
+        JsonNode result = response("bash");
+        enqueue(FauxProvider.text("ok"));
+        send("{\"type\":\"prompt\",\"message\":\"and?\"}");
+        event("agent_end");
+
+        assertThat(update.path("id").asString()).isEqualTo("b");
+        assertThat(update.path("delta").asString()).isEqualTo("hello\n");
+        assertThat(result.path("id").asString()).isEqualTo("b");
+        assertThat(result.path("data").toString())
+                .isEqualTo("{\"output\":\"hello\\n\",\"exitCode\":0,\"cancelled\":false,\"truncated\":false}");
+        var users = requests.getFirst().messages().stream().filter(UserMessage.class::isInstance).toList();
+        assertThat(((TextContent) ((UserMessage) users.getFirst()).content().getFirst()).text())
+                .isEqualTo("Ran `echo hello`\n```\nhello\n\n```");
+    }
+
+    @Test
+    void abortBashCancelsTheCommand() throws Exception {
+        send("{\"type\":\"bash\",\"command\":\"echo begun; sleep 30\",\"excludeFromContext\":true}");
+        JsonNode update = event("bash_execution_update");
+        send("{\"id\":\"a\",\"type\":\"abort_bash\"}");
+        JsonNode aborted = response("abort_bash");
+        JsonNode result = response("bash");
+        send("{\"type\":\"get_messages\"}");
+        JsonNode recorded = response("get_messages").at("/data/messages").get(1);
+
+        assertThat(update.has("id")).isFalse();
+        assertThat(aborted.path("success").asBoolean()).isTrue();
+        assertThat(result.path("data").toString())
+                .isEqualTo("{\"output\":\"begun\\n\",\"cancelled\":true,\"truncated\":false}");
+        assertThat(recorded.path("role").asString()).isEqualTo("bashExecution");
+        assertThat(recorded.path("excludeFromContext").asBoolean()).isTrue();
     }
 }

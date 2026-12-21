@@ -215,7 +215,7 @@ class SessionManagerTest {
                 "{\"type\":\"usage\",\"id\":\"b\",\"parentId\":\"a\",\"timestamp\":\"2026-01-02T03:04:07.000Z\","
                         + "\"kind\":\"cache_warm\"}",
                 "{\"type\":\"message\",\"id\":\"c\",\"parentId\":\"b\",\"timestamp\":\"2026-01-02T03:04:08.000Z\","
-                        + "\"message\":{\"role\":\"bashExecution\",\"command\":\"ls\"}}"));
+                        + "\"message\":{\"role\":\"hookMessage\",\"command\":\"ls\"}}"));
 
         var session = SessionManager.open(file, dir, dir.resolve("sessions"));
 

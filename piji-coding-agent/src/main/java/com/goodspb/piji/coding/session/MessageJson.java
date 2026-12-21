@@ -52,6 +52,7 @@ public final class MessageJson {
         return switch (message) {
             case LlmMessage(Message llm) -> encode(llm);
             case CodingMessage.CustomMessage custom -> custom(custom);
+            case CodingMessage.BashExecution bash -> bash(bash);
             case CodingMessage.BranchSummary branch -> timestamp(NODES.objectNode().put("role", branch.kind())
                     .put("summary", branch.summary()).put("fromId", branch.fromId()), branch.timestamp());
             case CodingMessage.CompactionSummary compaction -> timestamp(NODES.objectNode()
@@ -97,6 +98,7 @@ public final class MessageJson {
             case "custom" -> new CodingMessage.CustomMessage(text(node, "customType"),
                     userContents(node.get("content")), node.path("display").asBoolean(true),
                     optionalNode(node, "details"), time(node));
+            case "bashExecution" -> decodeBash(node);
             case "branchSummary" -> new CodingMessage.BranchSummary(text(node, "summary"),
                     node.path("fromId").asString("root"), time(node));
             case "compactionSummary" -> new CodingMessage.CompactionSummary(text(node, "summary"),
@@ -187,6 +189,26 @@ public final class MessageJson {
         return timestamp(node, message.timestamp());
     }
 
+    private static ObjectNode bash(CodingMessage.BashExecution message) {
+        var node = NODES.objectNode().put("role", message.kind()).put("command", message.command())
+                .put("output", message.output());
+        if (message.exitCode() != null) {
+            node.put("exitCode", message.exitCode());
+        }
+        node.put("cancelled", message.cancelled()).put("truncated", message.truncated());
+        if (message.fullOutputPath() != null) {
+            node.put("fullOutputPath", message.fullOutputPath());
+        }
+        if (message.fullOutputError() != null) {
+            node.put("fullOutputError", message.fullOutputError());
+        }
+        timestamp(node, message.timestamp());
+        if (message.excludeFromContext()) {
+            node.put("excludeFromContext", true);
+        }
+        return node;
+    }
+
     private static ObjectNode withContent(ObjectNode node, List<? extends Content> blocks) {
         node.set("content", contents(blocks));
         return node;
@@ -260,6 +282,15 @@ public final class MessageJson {
     }
 
     // Decoding
+
+    private static CodingMessage.BashExecution decodeBash(JsonNode node) {
+        JsonNode exitCode = node.get("exitCode");
+        return new CodingMessage.BashExecution(text(node, "command"), text(node, "output"),
+                exitCode != null && exitCode.isIntegralNumber() ? Integer.valueOf(exitCode.asInt()) : null,
+                node.path("cancelled").asBoolean(false), node.path("truncated").asBoolean(false),
+                optionalText(node, "fullOutputPath"), optionalText(node, "fullOutputError"),
+                node.path("excludeFromContext").asBoolean(false), time(node));
+    }
 
     private static SystemMessage decodeSystem(JsonNode node) {
         var sections = new LinkedHashMap<String, @Nullable String>();

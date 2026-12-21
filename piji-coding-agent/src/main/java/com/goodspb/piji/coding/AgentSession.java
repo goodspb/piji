@@ -12,6 +12,7 @@ import com.goodspb.piji.agent.PrepareNextTurn;
 import com.goodspb.piji.agent.QueuedMessages;
 import com.goodspb.piji.agent.Subscription;
 import com.goodspb.piji.ai.AssistantMessage;
+import com.goodspb.piji.ai.CancellationToken;
 import com.goodspb.piji.ai.ImageContent;
 import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.StopReason;
@@ -23,6 +24,7 @@ import com.goodspb.piji.ai.UserContent;
 import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.coding.compaction.CompactionException;
 import com.goodspb.piji.coding.compaction.Compactor;
+import com.goodspb.piji.coding.internal.BashExecutor;
 import com.goodspb.piji.coding.resources.Prompt;
 import com.goodspb.piji.coding.resources.Prompts;
 import com.goodspb.piji.coding.resources.Skill;
@@ -31,15 +33,20 @@ import com.goodspb.piji.coding.session.SessionContext;
 import com.goodspb.piji.coding.session.SessionContext.ModelRef;
 import com.goodspb.piji.coding.session.SessionEntry;
 import com.goodspb.piji.coding.session.SessionManager;
+import com.goodspb.piji.coding.tools.BashTool;
+import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.SequencedMap;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -71,7 +78,13 @@ public final class AgentSession {
     private final SessionManager sessions;
     private final SessionCompactor compactor;
     private final List<Prompt> prompts;
+    private final Path cwd;
+    private final Set<CancellationToken> bashRuns = ConcurrentHashMap.newKeySet();
+    /** Bash executions that ended during an operation, recorded when it ends. Guarded by {@code this}. */
+    private final List<CodingMessage.BashExecution> pendingBash = new ArrayList<>();
     private @Nullable CompletableFuture<?> operation;
+    /** Whether an operation runs; cleared together with flushing {@link #pendingBash}. Guarded by {@code this}. */
+    private boolean operationActive;
     private boolean abortRequested;
     private volatile @Nullable AssistantMessage lastAssistant;
 
@@ -83,6 +96,7 @@ public final class AgentSession {
         this.prompt = prompt;
         this.sessions = options.sessionManager();
         this.prompts = options.prompts();
+        this.cwd = agentOptions.cwd();
         this.compactor = new SessionCompactor(agent, withCompaction, sessions, options.compaction());
     }
 
@@ -169,6 +183,8 @@ public final class AgentSession {
         return start(() -> {
             // As Pi's _prepareRun: an aborted or failed last response is checked too.
             lastAssistantMessage().ifPresent(message -> compactor.check(message, false));
+            // Results held while the run was starting go before its messages, as they would have while idle.
+            flushPendingBash();
             var batch = new ArrayList<AgentMessage>();
             promptUpdate().ifPresent(batch::add);
             batch.add(user);
@@ -503,6 +519,73 @@ public final class AgentSession {
         }
     }
 
+    /**
+     * Runs a shell command the user typed, without the model, as Pi's {@code executeBash}: in the working
+     * directory with {@link BashTool#DEFAULT_SHELL}, without a timeout. The result is recorded as a
+     * {@link CodingMessage.BashExecution} that the model sees on its next request, unless excluded. A result
+     * that arrives while a run or compaction is active is recorded when it ends, so it cannot come between a
+     * tool call and its result.
+     *
+     * @param command the command
+     * @param excludeFromContext whether to keep the command and output from the model
+     * @param onOutput receives the output as text while the command runs
+     * @return how the command ended
+     * @throws IOException if the shell cannot be started
+     * @throws InterruptedException if the calling thread is interrupted while waiting
+     */
+    public BashResult executeBash(String command, boolean excludeFromContext, Consumer<String> onOutput)
+            throws IOException, InterruptedException {
+        var cancel = CancellationToken.create();
+        bashRuns.add(cancel);
+        try {
+            BashResult result = BashExecutor.run(BashTool.DEFAULT_SHELL, command, cwd, cancel, onOutput);
+            recordBash(new CodingMessage.BashExecution(command, result.output(), result.exitCode(),
+                    result.cancelled(), result.truncated(), result.fullOutputPath(), result.fullOutputError(),
+                    excludeFromContext, Instant.now()));
+            return result;
+        } finally {
+            bashRuns.remove(cancel);
+        }
+    }
+
+    /** Cancels the commands {@link #executeBash} is running; each still returns its output so far. */
+    public void abortBash() {
+        bashRuns.forEach(CancellationToken::cancel);
+    }
+
+    /**
+     * Returns whether {@link #executeBash} is running a command.
+     *
+     * @return {@code true} while a command runs
+     */
+    public boolean isBashRunning() {
+        return !bashRuns.isEmpty();
+    }
+
+    private synchronized void recordBash(CodingMessage.BashExecution message) {
+        if (operationActive || agent.state().isStreaming()) {
+            pendingBash.add(message);
+        } else {
+            appendBash(message);
+        }
+    }
+
+    private synchronized void flushPendingBash() {
+        pendingBash.forEach(this::appendBash);
+        pendingBash.clear();
+    }
+
+    private synchronized void endOperation() {
+        flushPendingBash();
+        operationActive = false;
+    }
+
+    /** Writes the message to the session and rebuilds the agent's context from it, as Pi does. */
+    private void appendBash(CodingMessage.BashExecution message) {
+        sessions.appendMessage(message);
+        agent.replaceMessages(sessions.buildContext().messages());
+    }
+
     /** Runs an operation on a thread of its own; one at a time, as the agent runs one prompt at a time. */
     private synchronized <T> CompletableFuture<T> start(Supplier<T> body) {
         if (operation != null && !operation.isDone() || agent.state().isStreaming()) {
@@ -511,12 +594,18 @@ public final class AgentSession {
         abortRequested = false;
         var future = new CompletableFuture<T>();
         operation = future;
+        operationActive = true;
         Thread.ofVirtual().name("piji-session").start(() -> {
+            T result;
             try {
-                future.complete(body.get());
+                result = body.get();
             } catch (RuntimeException | Error e) {
+                endOperation();
                 future.completeExceptionally(e);
+                return;
             }
+            endOperation();
+            future.complete(result);
         });
         return future;
     }

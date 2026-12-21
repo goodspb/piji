@@ -19,8 +19,8 @@ Each record is one JSON object on one line, in both directions.
 - Records end with a line feed (`\n`) and nothing else. A trailing `\r` is removed, so CRLF input works.
   Other Unicode line separators (U+2028, U+2029) are ordinary characters inside a record.
 - Input is UTF-8.
-- When stdin closes, piji waits for the current run and any pending `compact` to finish, then exits with
-  status 0.
+- When stdin closes, piji waits for the current run and any pending `compact` or `bash` to finish, then
+  exits with status 0.
 
 Diagnostics that are not part of the protocol go to stderr.
 
@@ -28,7 +28,7 @@ Diagnostics that are not part of the protocol go to stderr.
 
 Every command is an object with a `type`. An optional `id` (a string) is copied into the response, so
 responses can be matched to commands. Commands are handled in order. All of them answer at once except
-`compact`, which answers when the compaction ends; other commands are handled in the meantime.
+`compact` and `bash`, which answer when they end; other commands are handled in the meantime.
 
 ### prompt
 
@@ -142,6 +142,41 @@ ends:
 
 Compaction also emits `compaction_start` and `compaction_end` events.
 
+### bash
+
+```json
+{"id": "8", "type": "bash", "command": "git status --short", "excludeFromContext": false}
+```
+
+Runs a shell command directly, without the model: `/bin/bash -c` in the working directory, with no timeout.
+While it runs, its output (stdout and stderr merged) arrives in events that repeat the command's `id`:
+
+```json
+{"type": "bash_execution_update", "id": "8", "delta": " M README.md\n"}
+```
+
+The response comes when the command ends:
+
+```json
+{"id": "8", "type": "response", "command": "bash", "success": true, "data": {"output": " M README.md\n", "exitCode": 0, "cancelled": false, "truncated": false}}
+```
+
+`exitCode` is absent when the command was cancelled. Output beyond 2000 lines or 50 KB is cut to its tail:
+`truncated` is then true, and `fullOutputPath` names a temporary file with all of it, or `fullOutputError`
+says why it could not be saved.
+
+The command and its output are saved in the session as a `bashExecution` message, and the model sees them
+with the next prompt, unless `excludeFromContext` is true. A command that ends during a run is recorded
+when the run ends, so the model sees it with the prompt after that.
+
+### abort_bash
+
+```json
+{"type": "abort_bash"}
+```
+
+Cancels the running `bash` commands. Each still answers, with `cancelled: true` and the output so far.
+
 ## Errors
 
 A failed command gets a response with `success: false` and an `error` message:
@@ -158,13 +193,14 @@ A failed command gets a response with `success: false` and an `error` message:
 
 Between responses, piji writes the agent's events in the `--mode json` format: `agent_start`, `turn_start`,
 `message_start`, `message_update`, `message_end`, `tool_execution_start`, `tool_execution_update`,
-`tool_execution_end`, `turn_end`, `agent_end`, plus `compaction_start` and `compaction_end`. Field names are
+`tool_execution_end`, `turn_end`, `agent_end`, plus `compaction_start`, `compaction_end` and
+`bash_execution_update`. Field names are
 camelCase and timestamps are milliseconds.
 
 ## Differences from Pi
 
 piji implements a subset of Pi's commands. These are not supported yet and answer `Unknown command`:
-`bash`, `abort_bash`, `clear_queue`, `cycle_model`, `get_available_models`, `cycle_thinking_level`,
+`clear_queue`, `cycle_model`, `get_available_models`, `cycle_thinking_level`,
 `get_available_thinking_levels`, `set_steering_mode`, `set_follow_up_mode`, `set_auto_compaction`,
 `set_auto_retry`, `abort_retry`, `get_session_stats`, `export_html`, `switch_session`, `fork`, `clone`,
 `get_fork_messages`, `get_entries`, `get_tree`, `get_last_assistant_text`, `set_session_name` and

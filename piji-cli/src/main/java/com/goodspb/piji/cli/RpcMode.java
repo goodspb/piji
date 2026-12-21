@@ -7,6 +7,7 @@ import com.goodspb.piji.ai.InputType;
 import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.coding.AgentSession;
+import com.goodspb.piji.coding.BashResult;
 import com.goodspb.piji.coding.compaction.Compactor;
 import com.goodspb.piji.coding.session.MessageJson;
 import com.goodspb.piji.coding.session.SessionManager;
@@ -35,8 +36,8 @@ import tools.jackson.databind.node.ObjectNode;
  * {@code --mode json}. Diagnostics go to stderr. Closing stdin ends the mode once the work in progress is done.
  *
  * <p>A response repeats the command's {@code id} when it has one. Commands are handled in order on the reading
- * thread; {@code prompt} answers once the run has started, and {@code compact} answers when the summary is
- * written, so other commands, such as {@code abort}, are handled meanwhile.
+ * thread; {@code prompt} answers once the run has started, while {@code compact} and {@code bash} answer when
+ * they end, so other commands, such as {@code abort} and {@code abort_bash}, are handled meanwhile.
  */
 final class RpcMode {
 
@@ -58,6 +59,8 @@ final class RpcMode {
     private final List<CompletableFuture<?>> pending = new CopyOnWriteArrayList<>();
 
     private volatile AgentSession session;
+    /** Events held while a prompt is accepted; guarded by {@code out}. */
+    private @Nullable List<ObjectNode> heldEvents;
     private final List<Subscription> subscriptions = new ArrayList<>();
 
     /**
@@ -154,6 +157,11 @@ final class RpcMode {
                 yield success(id, type);
             }
             case "compact" -> compact(command, id);
+            case "bash" -> bash(command, id);
+            case "abort_bash" -> {
+                session.abortBash();
+                yield success(id, type);
+            }
             default -> error(id, type, "Unknown command: " + type);
         };
     }
@@ -164,7 +172,7 @@ final class RpcMode {
      * Starts a run, or queues the message when one is active and the command says how; answers with Pi's
      * disposition once the prompt is accepted. A failure after that shows in the events.
      */
-    private ObjectNode prompt(JsonNode command, @Nullable String id) {
+    private @Nullable ObjectNode prompt(JsonNode command, @Nullable String id) {
         String message = text(command, "message");
         List<ImageContent> images = images(command);
         if (session.state().isStreaming() || session.isCompacting()) {
@@ -176,16 +184,23 @@ final class RpcMode {
             }
             return disposition(id, "prompt", "queued");
         }
-        CompletableFuture<Void> run = session.prompt(message, images);
-        if (run.isCompletedExceptionally()) {
-            throw new CommandException(failure(run));
-        }
-        run.whenComplete((ignored, failure) -> {
-            if (failure != null) {
-                err.println("Error: " + cause(failure).getMessage());
+        // As Pi, the response comes before the run's first event.
+        holdEvents();
+        try {
+            CompletableFuture<Void> run = session.prompt(message, images);
+            if (run.isCompletedExceptionally()) {
+                throw new CommandException(failure(run));
             }
-        });
-        return disposition(id, "prompt", "started");
+            run.whenComplete((ignored, failure) -> {
+                if (failure != null) {
+                    err.println("Error: " + cause(failure).getMessage());
+                }
+            });
+            releaseEvents(disposition(id, "prompt", "started"));
+            return null;
+        } finally {
+            releaseEvents(null);
+        }
     }
 
     private ObjectNode queue(JsonNode command, @Nullable String id, String type, boolean followUp) {
@@ -207,6 +222,7 @@ final class RpcMode {
     /** Pi's {@code new_session}: an empty session saved like the current one, optionally naming a parent. */
     private ObjectNode newSession(JsonNode command, @Nullable String id) {
         AgentSession current = session;
+        current.abortBash();
         current.abort();
         current.waitForIdle();
         SessionManager sessions = current.sessionManager();
@@ -254,6 +270,55 @@ final class RpcMode {
         }, runnable -> Thread.ofVirtual().name("piji-rpc-compact").start(runnable));
         pending.add(future);
         return null;
+    }
+
+    /**
+     * Pi's {@code bash}: runs the command on a thread of its own, streaming {@code bash_execution_update} events,
+     * and answers with the result when it ends, so {@code abort_bash} can be handled meanwhile.
+     */
+    private @Nullable ObjectNode bash(JsonNode command, @Nullable String id) {
+        String shellCommand = text(command, "command");
+        boolean excludeFromContext = command.path("excludeFromContext").asBoolean(false);
+        AgentSession current = session;
+        var future = CompletableFuture.runAsync(() -> {
+            try {
+                BashResult result = current.executeBash(shellCommand, excludeFromContext,
+                        delta -> writeEvent(bashUpdate(id, delta)));
+                write(success(id, "bash").set("data", bashResult(result)));
+            } catch (IOException e) {
+                write(error(id, "bash", e.getMessage() == null ? e.toString() : e.getMessage()));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                write(error(id, "bash", "Interrupted"));
+            } catch (RuntimeException e) {
+                write(error(id, "bash", e.getMessage() == null ? e.toString() : e.getMessage()));
+            }
+        }, runnable -> Thread.ofVirtual().name("piji-rpc-bash").start(runnable));
+        pending.add(future);
+        return null;
+    }
+
+    private static ObjectNode bashUpdate(@Nullable String id, String delta) {
+        ObjectNode node = NODES.objectNode().put("type", "bash_execution_update");
+        if (id != null) {
+            node.put("id", id);
+        }
+        return node.put("delta", delta);
+    }
+
+    private static ObjectNode bashResult(BashResult result) {
+        ObjectNode node = NODES.objectNode().put("output", result.output());
+        if (result.exitCode() != null) {
+            node.put("exitCode", result.exitCode());
+        }
+        node.put("cancelled", result.cancelled()).put("truncated", result.truncated());
+        if (result.fullOutputPath() != null) {
+            node.put("fullOutputPath", result.fullOutputPath());
+        }
+        if (result.fullOutputError() != null) {
+            node.put("fullOutputError", result.fullOutputError());
+        }
+        return node;
     }
 
     // ---- state ---------------------------------------------------------------------------------------
@@ -341,8 +406,8 @@ final class RpcMode {
     // ---- output --------------------------------------------------------------------------------------
 
     private void bind(AgentSession target) {
-        subscriptions.add(target.subscribe(event -> write(JsonEvents.encode(event))));
-        subscriptions.add(target.subscribeCompaction(event -> write(JsonEvents.encode(event))));
+        subscriptions.add(target.subscribe(event -> writeEvent(JsonEvents.encode(event))));
+        subscriptions.add(target.subscribeCompaction(event -> writeEvent(JsonEvents.encode(event))));
     }
 
     private void unbind() {
@@ -356,6 +421,38 @@ final class RpcMode {
             out.print(record.toString());
             out.print('\n');
             out.flush();
+        }
+    }
+
+    /** Writes an event, or holds it while a prompt's response is still to be written. */
+    private void writeEvent(ObjectNode event) {
+        synchronized (out) {
+            if (heldEvents != null) {
+                heldEvents.add(event);
+            } else {
+                write(event);
+            }
+        }
+    }
+
+    /** Holds events until {@link #releaseEvents}, so a run's first events cannot precede its response. */
+    private void holdEvents() {
+        synchronized (out) {
+            heldEvents = new ArrayList<>();
+        }
+    }
+
+    /** Writes the response, if any, then the events held since {@link #holdEvents}. */
+    private void releaseEvents(@Nullable ObjectNode response) {
+        synchronized (out) {
+            List<ObjectNode> held = heldEvents;
+            heldEvents = null;
+            if (response != null) {
+                write(response);
+            }
+            if (held != null) {
+                held.forEach(this::write);
+            }
         }
     }
 

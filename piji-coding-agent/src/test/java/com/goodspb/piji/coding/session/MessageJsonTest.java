@@ -61,6 +61,9 @@ class MessageJsonTest {
                         NODES.objectNode().put("lines", 3), true, TIME)),
                 new CodingMessage.CustomMessage("note", List.of(new TextContent("fyi")), false,
                         NODES.objectNode().put("k", 1), TIME),
+                new CodingMessage.BashExecution("ls", "a.txt", 0, false, false, null, null, false, TIME),
+                new CodingMessage.BashExecution("yes", "y", null, true, true, "/tmp/piji-bash.log", null, true, TIME),
+                new CodingMessage.BashExecution("big", "z", 1, false, true, null, "disk full", false, TIME),
                 new CodingMessage.BranchSummary("went elsewhere", "abcd1234", TIME),
                 new CodingMessage.CompactionSummary("earlier work", 5000, TIME));
 
@@ -87,7 +90,14 @@ class MessageJsonTest {
                 + "\"api\":\"openai-responses\",\"provider\":\"openai\",\"model\":\"m\",\"timestamp\":1}"));
         assertThat(((AssistantMessage) ((LlmMessage) assistant).message()).content()).containsExactly(new TextContent("a", "msg_1"), new TextContent("b"));
 
-        assertThatThrownBy(() -> MessageJson.decode(MAPPER.readTree("{\"role\":\"bashExecution\"}")))
+        AgentMessage bash = MessageJson.decode(MAPPER.readTree("{\"role\":\"bashExecution\",\"command\":\"ls\","
+                + "\"output\":\"\",\"cancelled\":true,\"truncated\":false,\"timestamp\":1}"));
+        assertThat(bash).isEqualTo(new CodingMessage.BashExecution(
+                "ls", "", null, true, false, null, null, false, Instant.ofEpochMilli(1)));
+        assertThat(MessageJson.encode(bash).has("exitCode")).isFalse();
+        assertThat(MessageJson.encode(bash).has("excludeFromContext")).isFalse();
+
+        assertThatThrownBy(() -> MessageJson.decode(MAPPER.readTree("{\"role\":\"hookMessage\"}")))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> MessageJson.decode(MAPPER.readTree("{\"role\":\"assistant\",\"content\":[],"
                 + "\"api\":\"nope\",\"provider\":\"p\",\"model\":\"m\"}")))
@@ -108,5 +118,27 @@ class MessageJsonTest {
         assertThat(converted.get(2)).isEqualTo(new UserMessage(List.of(new TextContent(
                 "The following is a summary of a branch that this conversation came back from:\n\n<summary>\n"
                         + "side quest</summary>")), TIME));
+    }
+
+    @Test
+    void bashExecutionsReadAsPiWritesThemAndExcludedOnesAreDropped() {
+        var ran = new CodingMessage.BashExecution("ls", "a.txt\nb.txt", 0, false, false, null, null, false, TIME);
+        var empty = new CodingMessage.BashExecution("true", "", 0, false, false, null, null, false, TIME);
+        var failed = new CodingMessage.BashExecution("false", "", 1, false, false, null, null, false, TIME);
+        var cancelled = new CodingMessage.BashExecution("sleep 9", "", null, true, false, null, null, false, TIME);
+        var cut = new CodingMessage.BashExecution("yes", "y", 0, false, true, "/tmp/out.log", null, false, TIME);
+        var lost = new CodingMessage.BashExecution("yes", "y", 0, false, true, null, "disk full", false, TIME);
+        var hidden = new CodingMessage.BashExecution("env", "SECRET=1", 0, false, false, null, null, true, TIME);
+
+        List<Message> converted = CodingMessage.convertToLlm(List.of(ran, empty, failed, cancelled, cut, lost, hidden));
+
+        assertThat(converted).extracting(m -> ((TextContent) ((UserMessage) m).content().getFirst()).text())
+                .containsExactly(
+                        "Ran `ls`\n```\na.txt\nb.txt\n```",
+                        "Ran `true`\n(no output)",
+                        "Ran `false`\n(no output)\n\nCommand exited with code 1",
+                        "Ran `sleep 9`\n(no output)\n\n(command cancelled)",
+                        "Ran `yes`\n```\ny\n```\n\n[Output truncated. Full output: /tmp/out.log]",
+                        "Ran `yes`\n```\ny\n```\n\n[Output truncated. Could not save the full output: disk full]");
     }
 }

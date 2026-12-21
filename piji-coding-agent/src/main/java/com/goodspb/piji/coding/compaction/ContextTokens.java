@@ -62,7 +62,8 @@ public final class ContextTokens {
 
     /**
      * Estimates a message's size at a token per four characters, rounded up. Images count as 4800 characters;
-     * thinking and tool calls count, and so do the sections and added tools of a system message.
+     * thinking and tool calls count, and so do the sections and added tools of a system message. A bash
+     * execution counts its command and output, or nothing when it is excluded from context.
      *
      * @param message a transcript message
      * @return the estimated tokens, 0 for messages the model does not see
@@ -74,6 +75,8 @@ public final class ContextTokens {
             case LlmMessage(AssistantMessage assistant) -> assistantChars(assistant.content());
             case LlmMessage(ToolResultMessage result) -> contentChars(result.content());
             case CodingMessage.CustomMessage custom -> contentChars(custom.content());
+            case CodingMessage.BashExecution bash ->
+                    bash.excludeFromContext() ? 0 : bash.command().length() + bash.output().length();
             case CodingMessage.BranchSummary summary -> summary.summary().length();
             case CodingMessage.CompactionSummary summary -> summary.summary().length();
             default -> 0;

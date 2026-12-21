@@ -255,7 +255,8 @@ public final class SessionManager {
      * Appends a transcript message as a child of the leaf and moves the leaf to it. Compaction and branch
      * summaries have their own entries and cannot be appended this way.
      *
-     * @param message a model message or a {@link CodingMessage.CustomMessage}
+     * @param message a model message, a {@link CodingMessage.CustomMessage} or a
+     *     {@link CodingMessage.BashExecution}
      * @return the new entry's id
      * @throws IllegalArgumentException for a summary message
      * @throws SessionException if the entry cannot be written; the session is then unchanged

@@ -66,6 +66,64 @@ public sealed interface CodingMessage extends AppMessage {
     }
 
     /**
+     * A shell command the user ran directly, without the model, as Pi's {@code bashExecution} message. The
+     * model sees the command and its output as a user message, unless the message is excluded from context.
+     *
+     * @param command the command as typed
+     * @param output the output, stdout and stderr merged; the tail when truncated
+     * @param exitCode the exit code, or {@code null} when the command was cancelled
+     * @param cancelled whether the command was cancelled
+     * @param truncated whether the output was cut
+     * @param fullOutputPath the file holding all output, when truncated and saved
+     * @param fullOutputError why the full output could not be saved, when truncated
+     * @param excludeFromContext whether the model never sees the message
+     * @param timestamp when the command ended
+     */
+    record BashExecution(
+            String command, String output, @Nullable Integer exitCode, boolean cancelled, boolean truncated,
+            @Nullable String fullOutputPath, @Nullable String fullOutputError, boolean excludeFromContext,
+            Instant timestamp) implements CodingMessage {
+
+        @Override
+        public String kind() {
+            return "bashExecution";
+        }
+
+        /**
+         * Returns the text the model sees, as Pi's {@code bashExecutionToText}.
+         *
+         * @return the command, its output and how it ended
+         */
+        public String toText() {
+            var text = new StringBuilder("Ran `").append(command).append("`\n");
+            if (output.isEmpty()) {
+                text.append("(no output)");
+            } else {
+                text.append("```\n").append(output).append("\n```");
+            }
+            if (cancelled) {
+                text.append("\n\n(command cancelled)");
+            } else if (exitCode != null && exitCode != 0) {
+                text.append("\n\nCommand exited with code ").append(exitCode);
+            }
+            if (truncated) {
+                text.append("\n\n[").append(truncationNote()).append(']');
+            }
+            return text.toString();
+        }
+
+        private String truncationNote() {
+            if (fullOutputPath != null) {
+                return "Output truncated. Full output: " + fullOutputPath;
+            }
+            if (fullOutputError != null) {
+                return "Output truncated. Could not save the full output: " + fullOutputError;
+            }
+            return "Output truncated";
+        }
+    }
+
+    /**
      * The summary of a branch the conversation came back from.
      *
      * @param summary the summary text
@@ -97,7 +155,8 @@ public sealed interface CodingMessage extends AppMessage {
 
     /**
      * Turns a transcript into the messages a request sends: model messages stay as they are, coding messages
-     * become user messages, and other application messages are dropped.
+     * become user messages, except bash executions excluded from context, and other application messages are
+     * dropped.
      *
      * @param messages the transcript
      * @return the messages the model sees
@@ -108,6 +167,11 @@ public sealed interface CodingMessage extends AppMessage {
             switch (message) {
                 case LlmMessage(Message llm) -> result.add(llm);
                 case CustomMessage custom -> result.add(new UserMessage(custom.content(), custom.timestamp()));
+                case BashExecution bash -> {
+                    if (!bash.excludeFromContext()) {
+                        result.add(userText(bash.toText(), bash.timestamp()));
+                    }
+                }
                 case BranchSummary branch -> result.add(userText(
                         BRANCH_SUMMARY_PREFIX + branch.summary() + BRANCH_SUMMARY_SUFFIX, branch.timestamp()));
                 case CompactionSummary compaction -> result.add(userText(

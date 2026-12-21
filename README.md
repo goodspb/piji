@@ -81,8 +81,8 @@ messages, as Pi does; `/compact` does it on demand. Tune it in `~/.piji/settings
 ```
 
 `--mode rpc` keeps piji running and takes JSON commands on stdin (`prompt`, `steer`, `abort`, `set_model`,
-`compact`, ...), writing responses and events to stdout, one per line. Editors and programs in other languages use
-it to drive piji; see [docs/rpc.md](docs/rpc.md).
+`compact`, `bash`, ...), writing responses and events to stdout, one per line. Editors and programs in other
+languages use it to drive piji; see [docs/rpc.md](docs/rpc.md).
 
 ## Libraries
 

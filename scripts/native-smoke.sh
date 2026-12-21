@@ -36,12 +36,15 @@ echo "$events" | head -n 1 | grep -q '"type":"session"' || fail "--mode json did
 echo "$events" | grep -q '"type":"agent_end"' || fail "--mode json has no agent_end event"
 
 # RPC: commands on stdin; closing stdin waits for the run to finish.
-rpc=$(printf '%s\n' '{"id":"1","type":"prompt","message":"hi"}' '{"id":"2","type":"get_state"}' |
+rpc=$(printf '%s\n' '{"id":"1","type":"prompt","message":"hi"}' '{"id":"2","type":"get_state"}' \
+    '{"id":"3","type":"bash","command":"echo native"}' |
     FAUX_API_KEY=x "$bin" "-Duser.home=$work/home" --mode rpc --no-session --model faux/echo)
-echo "$rpc" | grep -q '"id":"1","type":"response","command":"prompt","success":true' ||
+printf '%s\n' "$rpc" | grep -q '"id":"1","type":"response","command":"prompt","success":true' ||
     fail "--mode rpc did not accept the prompt: '$rpc'"
-echo "$rpc" | grep -q '"command":"get_state","success":true' || fail "--mode rpc did not answer get_state: '$rpc'"
-echo "$rpc" | grep -q '"type":"agent_end"' || fail "--mode rpc has no agent_end event"
+printf '%s\n' "$rpc" | grep -q '"command":"get_state","success":true' || fail "--mode rpc did not answer get_state: '$rpc'"
+printf '%s\n' "$rpc" | grep -q '"type":"agent_end"' || fail "--mode rpc has no agent_end event"
+printf '%s\n' "$rpc" | grep -q '"id":"3","type":"response","command":"bash","success":true,"data":{"output":"native\\n","exitCode":0' ||
+    fail "--mode rpc did not run bash: '$rpc'"
 
 # Skills: frontmatter goes through snakeyaml-engine, and the skill lands in the system prompt in the session file.
 mkdir -p .piji/skills/demo "$work/home/.piji/skills/broken"

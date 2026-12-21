@@ -238,6 +238,7 @@ public record CompactionPreparation(
                 case LlmMessage(UserMessage user) -> true;
                 case LlmMessage(ToolResultMessage result) -> false;
                 case CodingMessage.CustomMessage custom -> true;
+                case CodingMessage.BashExecution bash -> true;
                 case CodingMessage.BranchSummary summary -> true;
                 case CodingMessage.CompactionSummary summary -> true;
                 default -> false;
