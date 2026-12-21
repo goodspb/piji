@@ -1,0 +1,282 @@
+package com.goodspb.piji.cli;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.goodspb.piji.ai.AssistantMessage;
+import com.goodspb.piji.ai.Context;
+import com.goodspb.piji.ai.PijiAi;
+import com.goodspb.piji.ai.provider.FauxProvider;
+import com.goodspb.piji.coding.AgentSession;
+import com.goodspb.piji.coding.SessionOptions;
+import com.goodspb.piji.coding.session.SessionManager;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.PipedInputStream;
+import java.io.PipedOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+@Timeout(10)
+class RpcModeTest {
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    @TempDir
+    Path cwd;
+
+    private final FauxProvider faux = new FauxProvider();
+    private final List<Context> requests = new CopyOnWriteArrayList<>();
+    private final BlockingQueue<JsonNode> records = new LinkedBlockingQueue<>();
+    private final ByteArrayOutputStream err = new ByteArrayOutputStream();
+    private PipedOutputStream commands;
+    private CompletableFuture<Integer> exit;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        commands = new PipedOutputStream();
+        var stdin = new PipedInputStream(commands, 1 << 16);
+        InteractiveMode.SessionFactory factory = manager -> AgentSession.create(
+                SessionOptions.builder(FauxProvider.SCRIPTED)
+                        .ai(PijiAi.builder().provider(faux).build())
+                        .cwd(cwd)
+                        .sessionManager(manager)
+                        .build());
+        var mode = new RpcMode(factory.create(SessionManager.inMemory(cwd)), factory,
+                List.of(FauxProvider.SCRIPTED, FauxProvider.ECHO), cwd.resolve("sessions"), stdin,
+                new PrintStream(new LineSink(), true, StandardCharsets.UTF_8),
+                new PrintStream(err, true, StandardCharsets.UTF_8));
+        exit = CompletableFuture.supplyAsync(mode::run, runnable -> Thread.ofVirtual().start(runnable));
+    }
+
+    @AfterEach
+    void tearDown() throws IOException {
+        commands.close();
+    }
+
+    /** Collects stdout and hands each complete line to the test as JSON. */
+    private final class LineSink extends OutputStream {
+        private final ByteArrayOutputStream line = new ByteArrayOutputStream();
+
+        @Override
+        public synchronized void write(int b) {
+            if (b == '\n') {
+                records.add(JSON.readTree(line.toString(StandardCharsets.UTF_8)));
+                line.reset();
+            } else {
+                line.write(b);
+            }
+        }
+    }
+
+    private void send(String command) throws IOException {
+        commands.write((command + "\n").getBytes(StandardCharsets.UTF_8));
+        commands.flush();
+    }
+
+    /** Waits for the next record that matches, skipping the others. */
+    private JsonNode next(Predicate<JsonNode> matches) throws InterruptedException {
+        while (true) {
+            JsonNode record = records.poll(5, TimeUnit.SECONDS);
+            assertThat(record).as("a matching record").isNotNull();
+            if (matches.test(record)) {
+                return record;
+            }
+        }
+    }
+
+    private JsonNode response(String command) throws InterruptedException {
+        return next(r -> r.path("type").asString().equals("response") && r.path("command").asString().equals(command));
+    }
+
+    private JsonNode event(String type) throws InterruptedException {
+        return next(r -> r.path("type").asString().equals(type));
+    }
+
+    private void enqueue(AssistantMessage reply) {
+        faux.enqueue((context, model) -> {
+            requests.add(context);
+            return reply;
+        });
+    }
+
+    /** Queues a reply that waits for the latch, so the run stays active. */
+    private CountDownLatch enqueueHeld(AssistantMessage reply) {
+        var release = new CountDownLatch(1);
+        faux.enqueue((context, model) -> {
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return reply;
+        });
+        return release;
+    }
+
+    @Test
+    void aPromptStartsARunAndStreamsItsEvents() throws Exception {
+        enqueue(FauxProvider.text("Hello back"));
+
+        send("{\"id\":\"req-1\",\"type\":\"prompt\",\"message\":\"Hello\"}");
+
+        assertThat(response("prompt")).isEqualTo(JSON.readTree("""
+                {"id":"req-1","type":"response","command":"prompt","success":true,
+                 "data":{"disposition":"started"}}"""));
+        JsonNode end = event("agent_end");
+        assertThat(end.at("/messages/1/content/0/text").asString()).isEqualTo("Hello back");
+    }
+
+    @Test
+    void stateAndMessagesDescribeTheSession() throws Exception {
+        enqueue(FauxProvider.text("Hi"));
+        send("{\"type\":\"prompt\",\"message\":\"Hello\"}");
+        event("agent_end");
+
+        send("{\"id\":\"s\",\"type\":\"get_state\"}");
+        JsonNode state = response("get_state").path("data");
+        send("{\"type\":\"get_messages\"}");
+        JsonNode messages = response("get_messages").at("/data/messages");
+
+        assertThat(state.at("/model/id").asString()).isEqualTo(FauxProvider.SCRIPTED.id());
+        assertThat(state.at("/model/provider").asString()).isEqualTo(FauxProvider.SCRIPTED.provider());
+        assertThat(state.path("isStreaming").asBoolean()).isFalse();
+        assertThat(state.path("sessionId").asString()).isNotEmpty();
+        assertThat(state.has("sessionFile")).isFalse();
+        assertThat(state.path("messageCount").asInt()).isEqualTo(messages.size());
+        assertThat(messages.get(messages.size() - 1).at("/content/0/text").asString()).isEqualTo("Hi");
+    }
+
+    @Test
+    void aPromptDuringARunMustSayHowToQueue() throws Exception {
+        CountDownLatch release = enqueueHeld(FauxProvider.text("first"));
+        enqueue(FauxProvider.text("second"));
+        send("{\"type\":\"prompt\",\"message\":\"one\"}");
+        response("prompt");
+        event("message_start");
+
+        send("{\"id\":\"2\",\"type\":\"prompt\",\"message\":\"two\"}");
+        JsonNode busy = response("prompt");
+        send("{\"id\":\"3\",\"type\":\"prompt\",\"message\":\"two\",\"streamingBehavior\":\"followUp\"}");
+        JsonNode queued = response("prompt");
+        send("{\"type\":\"get_state\"}");
+        JsonNode state = response("get_state").path("data");
+        release.countDown();
+        event("agent_end");
+
+        assertThat(busy.path("success").asBoolean()).isFalse();
+        assertThat(busy.path("error").asString()).isEqualTo(RpcMode.BUSY);
+        assertThat(queued.at("/data/disposition").asString()).isEqualTo("queued");
+        assertThat(state.path("isStreaming").asBoolean()).isTrue();
+        assertThat(state.path("pendingMessageCount").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    void abortStopsTheRun() throws Exception {
+        CountDownLatch release = enqueueHeld(FauxProvider.text("too late"));
+        send("{\"type\":\"prompt\",\"message\":\"one\"}");
+        response("prompt");
+        event("message_start");
+
+        send("{\"id\":\"a\",\"type\":\"abort\"}");
+        release.countDown();
+
+        assertThat(response("abort").path("success").asBoolean()).isTrue();
+        send("{\"type\":\"get_state\"}");
+        assertThat(response("get_state").at("/data/isStreaming").asBoolean()).isFalse();
+    }
+
+    @Test
+    void modelsAndThinkingLevelsCanBeChanged() throws Exception {
+        send("{\"type\":\"set_model\",\"provider\":\"faux\",\"modelId\":\"echo\"}");
+        JsonNode set = response("set_model");
+        send("{\"type\":\"set_model\",\"provider\":\"faux\",\"modelId\":\"gone\"}");
+        JsonNode missing = response("set_model");
+        send("{\"type\":\"set_thinking_level\",\"level\":\"huge\"}");
+        JsonNode invalid = response("set_thinking_level");
+        send("{\"type\":\"get_state\"}");
+        JsonNode state = response("get_state").path("data");
+
+        assertThat(set.at("/data/id").asString()).isEqualTo("echo");
+        assertThat(missing.path("error").asString()).isEqualTo("Model not found: faux/gone");
+        assertThat(invalid.path("error").asString()).isEqualTo("Invalid thinking level: huge");
+        assertThat(state.at("/model/id").asString()).isEqualTo("echo");
+    }
+
+    @Test
+    void aNewSessionStartsEmpty() throws Exception {
+        enqueue(FauxProvider.text("Hi"));
+        send("{\"type\":\"prompt\",\"message\":\"Hello\"}");
+        event("agent_end");
+        send("{\"type\":\"get_state\"}");
+        JsonNode old = response("get_state").path("data");
+        String before = old.path("sessionId").asString();
+        assertThat(old.path("messageCount").asInt()).isEqualTo(3);
+
+        send("{\"id\":\"n\",\"type\":\"new_session\"}");
+        JsonNode created = response("new_session");
+        send("{\"type\":\"get_state\"}");
+        JsonNode state = response("get_state").path("data");
+
+        assertThat(created.at("/data/cancelled").asBoolean(true)).isFalse();
+        assertThat(state.path("sessionId").asString()).isNotEqualTo(before);
+        // Only the system prompt is left.
+        assertThat(state.path("messageCount").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    void compactingAnEmptySessionFails() throws Exception {
+        send("{\"id\":\"c\",\"type\":\"compact\"}");
+
+        JsonNode response = response("compact");
+        assertThat(response.path("id").asString()).isEqualTo("c");
+        assertThat(response.path("success").asBoolean()).isFalse();
+    }
+
+    @Test
+    void badInputGetsAnErrorResponse() throws Exception {
+        send("not json");
+        JsonNode parse = response("parse");
+        send("{\"id\":\"u\",\"type\":\"nope\"}");
+        JsonNode unknown = response("nope");
+        send("{\"type\":\"prompt\"}");
+        JsonNode missing = response("prompt");
+
+        assertThat(parse.has("id")).isFalse();
+        assertThat(parse.path("success").asBoolean()).isFalse();
+        assertThat(parse.path("error").asString()).startsWith("Failed to parse command: ");
+        assertThat(unknown.path("error").asString()).isEqualTo("Unknown command: nope");
+        assertThat(missing.path("error").asString()).isEqualTo("Missing string field: message");
+    }
+
+    @Test
+    void closingStdinWaitsForTheRun() throws Exception {
+        CountDownLatch release = enqueueHeld(FauxProvider.text("done"));
+        send("{\"type\":\"prompt\",\"message\":\"one\"}");
+        response("prompt");
+        commands.close();
+
+        Thread.sleep(100);
+        assertThat(exit).isNotDone();
+        release.countDown();
+
+        assertThat(exit.get(5, TimeUnit.SECONDS)).isZero();
+        event("agent_end");
+    }
+}

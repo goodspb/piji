@@ -35,6 +35,14 @@ events=$(run --mode json --no-session --model faux/echo "hi")
 echo "$events" | head -n 1 | grep -q '"type":"session"' || fail "--mode json did not start with the session header"
 echo "$events" | grep -q '"type":"agent_end"' || fail "--mode json has no agent_end event"
 
+# RPC: commands on stdin; closing stdin waits for the run to finish.
+rpc=$(printf '%s\n' '{"id":"1","type":"prompt","message":"hi"}' '{"id":"2","type":"get_state"}' |
+    FAUX_API_KEY=x "$bin" "-Duser.home=$work/home" --mode rpc --no-session --model faux/echo)
+echo "$rpc" | grep -q '"id":"1","type":"response","command":"prompt","success":true' ||
+    fail "--mode rpc did not accept the prompt: '$rpc'"
+echo "$rpc" | grep -q '"command":"get_state","success":true' || fail "--mode rpc did not answer get_state: '$rpc'"
+echo "$rpc" | grep -q '"type":"agent_end"' || fail "--mode rpc has no agent_end event"
+
 # Skills: frontmatter goes through snakeyaml-engine, and the skill lands in the system prompt in the session file.
 mkdir -p .piji/skills/demo "$work/home/.piji/skills/broken"
 printf -- '---\nname: demo\ndescription: >\n  A demo skill,\n  folded.\nmetadata:\n  author: smoke\n---\nBody.\n' \

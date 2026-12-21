@@ -21,6 +21,10 @@ final class MessageQueue {
         return messages.isEmpty();
     }
 
+    int size() {
+        return messages.size();
+    }
+
     /**
      * Removes the messages to deliver next: the first one, or all of them in {@link QueueMode#ALL}.
      *

@@ -68,7 +68,9 @@ record CliArgs(
         /** Only the final assistant text. */
         TEXT,
         /** Every event as one JSON line. */
-        JSON
+        JSON,
+        /** Commands on stdin, responses and events on stdout, as JSON lines. */
+        RPC
     }
 
     CliArgs {
@@ -102,7 +104,7 @@ record CliArgs(
         spec.addOption(option("--model", "<id>", "Model id or provider/id"));
         spec.addOption(option("--thinking", "<level>", "Thinking level: off, minimal, low, medium, high, xhigh"));
         spec.addOption(flag("Run once: print the final answer and exit", "-p", "--print"));
-        spec.addOption(option("--mode", "<mode>", "Output mode: text (default) or json (one event per line)"));
+        spec.addOption(option("--mode", "<mode>", "Output mode: text (default), json (one event per line) or rpc (commands on stdin)"));
         spec.addOption(option("--tools", "<list>", "Comma-separated tools to enable, such as read,bash"));
         spec.addOption(option("--system-prompt", "<text>", "Replace the default system prompt"));
         spec.addOption(option("--append-system-prompt", "<text>", "Append text to the system prompt"));
@@ -224,7 +226,10 @@ record CliArgs(
         if (value.equals("json")) {
             return Mode.JSON;
         }
-        throw new UsageException("Invalid mode: " + value + " (expected text or json)");
+        if (value.equals("rpc")) {
+            return Mode.RPC;
+        }
+        throw new UsageException("Invalid mode: " + value + " (expected text, json or rpc)");
     }
 
     private static List<String> splitList(String value) {

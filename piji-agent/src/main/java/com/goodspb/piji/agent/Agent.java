@@ -281,6 +281,20 @@ public final class Agent {
     }
 
     /**
+     * Returns how many steering and follow-up messages are queued, as Pi's {@code pendingMessageCount}.
+     *
+     * @return the number of queued messages
+     */
+    public int queuedMessageCount() {
+        stateLock.lock();
+        try {
+            return steering.size() + followUps.size();
+        } finally {
+            stateLock.unlock();
+        }
+    }
+
+    /**
      * Cancels the active run, if any: the request stops, the running tool sees {@link ToolContext#cancel()},
      * remaining tool calls get an error result, and the run ends.
      */

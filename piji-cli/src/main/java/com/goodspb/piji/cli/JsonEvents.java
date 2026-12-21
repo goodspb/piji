@@ -79,7 +79,7 @@ final class JsonEvents {
             case CompactionEvent.End end -> {
                 var node = typed("compaction_end").put("reason", reason);
                 if (end.result() != null) {
-                    node.set("result", result(end.result()));
+                    node.set("result", compactionResult(end.result()));
                 }
                 node.put("aborted", end.aborted()).put("willRetry", end.willRetry());
                 if (end.errorMessage() != null) {
@@ -90,7 +90,8 @@ final class JsonEvents {
         };
     }
 
-    private static ObjectNode result(Compactor.Result result) {
+    /** Encodes a compaction result as Pi's {@code CompactionResult}, with the summary's usage added. */
+    static ObjectNode compactionResult(Compactor.Result result) {
         var node = NODES.objectNode().put("summary", result.summary())
                 .put("firstKeptEntryId", result.firstKeptEntryId()).put("tokensBefore", result.tokensBefore());
         node.set("usage", usage(result.usage()));

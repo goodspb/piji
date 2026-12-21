@@ -172,8 +172,10 @@ class AgentTest {
         agent.steer("now");
         agent.followUp("later");
         agent.followUp("much later");
+        assertThat(agent.queuedMessageCount()).isEqualTo(3);
 
         QueuedMessages dropped = agent.clearQueues();
+        assertThat(agent.queuedMessageCount()).isZero();
 
         assertThat(dropped.steering()).extracting(m -> userText(((LlmMessage) m).message())).containsExactly("now");
         assertThat(dropped.followUps()).extracting(m -> userText(((LlmMessage) m).message()))

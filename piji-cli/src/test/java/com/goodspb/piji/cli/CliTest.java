@@ -185,6 +185,32 @@ class CliTest {
     }
 
     @Test
+    void rpcModeReadsCommandsFromStdinAndFinishesTheRunAtEndOfInput() {
+        enqueue(FauxProvider.text("hello"));
+        stdin = "{\"id\":\"1\",\"type\":\"prompt\",\"message\":\"Say hello\"}\n";
+
+        int code = run("--mode", "rpc", "--model", "faux/faux-1");
+
+        assertThat(code).isZero();
+        assertThat(err()).isEmpty();
+        List<JsonNode> lines = out().lines().map(JSON::readTree).toList();
+        assertThat(lines.getFirst().toString())
+                .isEqualTo("{\"id\":\"1\",\"type\":\"response\",\"command\":\"prompt\",\"success\":true,"
+                        + "\"data\":{\"disposition\":\"started\"}}");
+        assertThat(lines.getLast().get("type").asString()).isEqualTo("agent_end");
+        assertThat(lastUserText(requests.getFirst())).isEqualTo("Say hello");
+    }
+
+    @Test
+    void rpcModeTakesNoPromptArguments() {
+        int code = run("--mode", "rpc", "--model", "faux/faux-1", "Say hello");
+
+        assertThat(code).isEqualTo(1);
+        assertThat(err()).contains("--mode rpc takes prompts as commands on stdin, not as arguments");
+        assertThat(out()).isEmpty();
+    }
+
+    @Test
     void compactionSettingsApplyAndJsonModeReportsCompactions() throws Exception {
         // Past 10 tokens the context is compacted, keeping only the newest one.
         writeFile(home.resolve(".piji/settings.json"), """

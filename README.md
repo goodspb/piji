@@ -44,6 +44,7 @@ or pass one with `--api-key`. `piji --list-models` shows the models you can use;
 piji                        # interactive mode in the current directory
 piji -p "fix the failing test"            # run once and print the answer
 piji -p --mode json "list the files"      # one JSON event per line
+piji --mode rpc             # JSON commands on stdin, events on stdout
 piji -c                     # continue the most recent session here
 piji -r                     # pick a session to resume
 ```
@@ -78,6 +79,10 @@ messages, as Pi does; `/compact` does it on demand. Tune it in `~/.piji/settings
 ```json
 {"compaction": {"enabled": true, "reserveTokens": 16384, "keepRecentTokens": 20000}}
 ```
+
+`--mode rpc` keeps piji running and takes JSON commands on stdin (`prompt`, `steer`, `abort`, `set_model`,
+`compact`, ...), writing responses and events to stdout, one per line. Editors and programs in other languages use
+it to drive piji; see [docs/rpc.md](docs/rpc.md).
 
 ## Libraries
 

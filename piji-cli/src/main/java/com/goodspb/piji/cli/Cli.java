@@ -147,6 +147,9 @@ final class Cli {
                     environment.out());
             return EXIT_OK;
         }
+        if (args.mode() == CliArgs.Mode.RPC) {
+            return rpc(args, config);
+        }
         boolean print = args.print() || args.mode() == CliArgs.Mode.JSON || !environment.stdinIsTerminal()
                 || !environment.stdoutIsTerminal();
         FileArguments.Processed files = FileArguments.process(args.fileArgs(), environment.cwd());
@@ -159,11 +162,7 @@ final class Cli {
         }
         Path sessionDir = SessionManager.defaultSessionDir(config.agentDir(), environment.cwd());
         SessionManager sessions = SessionSelection.open(args, environment.cwd(), sessionDir);
-        InteractiveMode.SessionFactory factory = manager -> {
-            var created = AgentSession.create(sessionOptions(args, config, manager));
-            session = created;
-            return created;
-        };
+        InteractiveMode.SessionFactory factory = factory(args, config);
         var current = factory.create(sessions);
         if (print) {
             return new PrintMode(current, args.mode(), environment.out(), environment.err())
@@ -181,6 +180,32 @@ final class Cli {
             var interactive = new InteractiveMode(current, factory, terminal, options);
             return interactive.run(prompts, files.images(), args.resume());
         }
+    }
+
+    /** Pi's RPC mode: prompts come as commands on stdin, so message and {@code @file} arguments are refused. */
+    private int rpc(CliArgs args, Config config)
+            throws CliArgs.UsageException, ModelSelection.SelectionException, IOException {
+        if (!args.messages().isEmpty() || !args.fileArgs().isEmpty()) {
+            throw new CliArgs.UsageException("--mode rpc takes prompts as commands on stdin, not as arguments");
+        }
+        if (args.resume()) {
+            throw new CliArgs.UsageException("--resume needs an interactive terminal; use --session <id> instead");
+        }
+        Path sessionDir = SessionManager.defaultSessionDir(config.agentDir(), environment.cwd());
+        SessionManager sessions = SessionSelection.open(args, environment.cwd(), sessionDir);
+        InteractiveMode.SessionFactory factory = factory(args, config);
+        return new RpcMode(factory.create(sessions), factory,
+                ModelSelection.available(config.registry(), config.hasAuth()), sessionDir, environment.stdin(),
+                environment.out(), environment.err()).run();
+    }
+
+    /** Creates sessions with the options of the command line and remembers the latest, for Ctrl+C. */
+    private InteractiveMode.SessionFactory factory(CliArgs args, Config config) {
+        return manager -> {
+            var created = AgentSession.create(sessionOptions(args, config, manager));
+            session = created;
+            return created;
+        };
     }
 
     /** What every command reads from {@code ~/.piji} and the project before it runs. */
