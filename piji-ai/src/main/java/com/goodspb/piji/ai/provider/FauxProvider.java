@@ -304,6 +304,10 @@ public final class FauxProvider implements ApiProvider {
                     }
                     stream.textDelta(index, chunk);
                 }
+                String signature = text.signature();
+                if (signature != null) {
+                    stream.textSignature(index, signature);
+                }
                 stream.textEnd(index);
             }
             case ThinkingContent thinking when thinking.redacted() -> {

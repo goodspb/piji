@@ -84,6 +84,21 @@ class AssistantStreamTest {
         }
 
         @Test
+        void textKeepsTheLastSignature() {
+            var stream = new AssistantStream(MODEL, CancellationToken.none());
+            int i = stream.textStart();
+            stream.textDelta(i, "hi");
+            stream.textSignature(i, "msg_1");
+            stream.textSignature(i, "msg_2");
+            stream.textEnd(i);
+            stream.done(StopReason.STOP);
+
+            drain(stream);
+
+            assertThat(stream.result().content()).containsExactly(new TextContent("hi", "msg_2"));
+        }
+
+        @Test
         void redactedThinkingIsCompleteAtOnce() {
             var stream = new AssistantStream(MODEL, CancellationToken.none());
             stream.redactedThinking("opaque");

@@ -54,6 +54,17 @@ class MessageTransformTest {
     }
 
     @Test
+    void textSignaturesAreKeptOnlyForTheSameModel() {
+        var same = assistant(StopReason.STOP, new TextContent("mine", "msg_1"));
+        var other = assistantFrom("openai", "gpt", StopReason.STOP, new TextContent("theirs", "msg_2"));
+
+        var out = apply(UserMessage.of("Hi"), same, UserMessage.of("Again"), other);
+
+        assertThat(((AssistantMessage) out.get(1)).content()).containsExactly(new TextContent("mine", "msg_1"));
+        assertThat(((AssistantMessage) out.get(3)).content()).containsExactly(new TextContent("theirs"));
+    }
+
+    @Test
     void foreignToolCallIdsAreNormalizedAndResultsFollow() {
         var call = ToolCall.of("call_a", "read", json("{}"));
         var out = apply(UserMessage.of("Hi"),

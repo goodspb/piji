@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.goodspb.piji.agent.AgentMessage;
 import com.goodspb.piji.agent.AppMessage;
+import com.goodspb.piji.agent.LlmMessage;
 import com.goodspb.piji.ai.Api;
 import com.goodspb.piji.ai.AssistantMessage;
 import com.goodspb.piji.ai.ImageContent;
@@ -48,7 +49,7 @@ class MessageJsonTest {
                 AgentMessage.of(new UserMessage(List.of(new TextContent("look"), new ImageContent("image/png", "AAAA")),
                         TIME)),
                 AgentMessage.of(new AssistantMessage(List.of(new ThinkingContent("hmm", "sig", false),
-                        new ThinkingContent("", null, true), new TextContent("reading"),
+                        new ThinkingContent("", null, true), new TextContent("reading"), new TextContent("signed", "msg_1"),
                         new ToolCall("call-1", "read", arguments, null),
                         new ToolCall("call-2", "read", NODES.objectNode(), "bad json")),
                         Api.ANTHROPIC_MESSAGES, "anthropic", "claude", new Usage(10, 20, 3, 4, 37,
@@ -79,6 +80,11 @@ class MessageJsonTest {
                 "{\"role\":\"custom\",\"customType\":\"ext\",\"content\":\"hello\",\"display\":true,\"timestamp\":1}"));
         assertThat(custom).isEqualTo(new CodingMessage.CustomMessage(
                 "ext", List.of(new TextContent("hello")), true, null, Instant.ofEpochMilli(1)));
+
+        AgentMessage assistant = MessageJson.decode(MAPPER.readTree("{\"role\":\"assistant\",\"content\":["
+                + "{\"type\":\"text\",\"text\":\"a\",\"textSignature\":\"msg_1\"},{\"type\":\"text\",\"text\":\"b\"}],"
+                + "\"api\":\"openai-responses\",\"provider\":\"openai\",\"model\":\"m\",\"timestamp\":1}"));
+        assertThat(((AssistantMessage) ((LlmMessage) assistant).message()).content()).containsExactly(new TextContent("a", "msg_1"), new TextContent("b"));
 
         assertThatThrownBy(() -> MessageJson.decode(MAPPER.readTree("{\"role\":\"bashExecution\"}")))
                 .isInstanceOf(IllegalArgumentException.class);

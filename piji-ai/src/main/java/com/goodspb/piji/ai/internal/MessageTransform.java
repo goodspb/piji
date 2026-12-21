@@ -30,7 +30,8 @@ import java.util.function.UnaryOperator;
  * <ul>
  *   <li>Images become a placeholder note when the model does not accept images.
  *   <li>Thinking from another model is dropped: signatures only work for the model that made them, and
- *       readable thinking sent as text would look like part of the visible reply.
+ *       readable thinking sent as text would look like part of the visible reply. Text from another model
+ *       loses its signature for the same reason.
  *   <li>Tool call ids from another model are normalized to what the target API accepts, and the matching
  *       tool results follow.
  *   <li>Failed and aborted assistant turns are skipped; the model retries from the last good state.
@@ -166,7 +167,8 @@ public final class MessageTransform {
                         content.add(thinking);
                     }
                 }
-                case TextContent text -> content.add(text);
+                case TextContent text -> content.add(
+                        sameModel || text.signature() == null ? text : new TextContent(text.text()));
                 case ToolCall call -> {
                     String id = sameModel ? call.id() : normalize.apply(call.id());
                     if (id.equals(call.id())) {

@@ -200,12 +200,20 @@ public final class MessageJson {
      */
     public static ObjectNode content(Content block) {
         return switch (block) {
-            case TextContent text -> NODES.objectNode().put("type", "text").put("text", text.text());
+            case TextContent text -> text(text);
             case ImageContent image -> NODES.objectNode().put("type", "image").put("data", image.data())
                     .put("mimeType", image.mimeType());
             case ThinkingContent thinking -> thinking(thinking);
             case ToolCall call -> toolCall(call);
         };
+    }
+
+    private static ObjectNode text(TextContent text) {
+        var node = NODES.objectNode().put("type", "text").put("text", text.text());
+        if (text.signature() != null) {
+            node.put("textSignature", text.signature());
+        }
+        return node;
     }
 
     private static ObjectNode thinking(ThinkingContent thinking) {
@@ -272,7 +280,7 @@ public final class MessageJson {
         for (JsonNode block : node.path("content")) {
             String type = text(block, "type");
             switch (type) {
-                case "text" -> content.add(new TextContent(text(block, "text")));
+                case "text" -> content.add(new TextContent(text(block, "text"), optionalText(block, "textSignature")));
                 case "thinking" -> content.add(new ThinkingContent(text(block, "thinking"),
                         optionalText(block, "thinkingSignature"), block.path("redacted").asBoolean(false)));
                 case "toolCall" -> content.add(new ToolCall(text(block, "id"), text(block, "name"),

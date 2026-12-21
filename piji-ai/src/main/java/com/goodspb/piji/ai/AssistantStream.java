@@ -126,6 +126,19 @@ public final class AssistantStream implements AssistantEventStream {
     }
 
     /**
+     * Sets the provider signature of an open text block, replacing any earlier one. Emits no event.
+     *
+     * @param index the block index
+     * @param signature the opaque signature to send back with the text
+     */
+    public void textSignature(int index, String signature) {
+        if (ended) {
+            return;
+        }
+        draft(index, TextDraft.class).signature = signature;
+    }
+
+    /**
      * Closes a text block.
      *
      * @param index the block index
@@ -134,7 +147,7 @@ public final class AssistantStream implements AssistantEventStream {
         if (ended) {
             return;
         }
-        var text = new TextContent(draft(index, TextDraft.class).text.toString());
+        var text = (TextContent) draft(index, TextDraft.class).toContent();
         drafts.set(index, new Closed(text));
         emit(new AssistantEvent.TextEnd(index, text.text(), snapshot()));
     }
@@ -481,10 +494,11 @@ public final class AssistantStream implements AssistantEventStream {
 
     private static final class TextDraft implements Draft {
         private final StringBuilder text = new StringBuilder();
+        private @Nullable String signature;
 
         @Override
         public AssistantContent toContent() {
-            return new TextContent(text.toString());
+            return new TextContent(text.toString(), signature);
         }
     }
 
