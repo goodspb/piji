@@ -134,7 +134,7 @@
     },
     "openai": {
       "name": "OpenAI",
-      "api": "openai-completions",
+      "api": "openai-responses",
       "baseUrl": "https://api.openai.com/v1",
       "models": [
         {

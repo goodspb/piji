@@ -1,7 +1,6 @@
 package com.goodspb.piji.cli;
 
 import com.goodspb.piji.agent.AgentTool;
-import com.goodspb.piji.ai.Api;
 import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.ModelRegistry;
 import com.goodspb.piji.ai.PijiAi;
@@ -201,14 +200,9 @@ final class Cli {
         return new Config(agentDir, warn, settings, auth, registry, apiKey, hasAuth);
     }
 
-    /**
-     * Medium for reasoning models, off otherwise. OpenAI rejects any reasoning effort other than none together
-     * with function tools on {@code /v1/chat/completions}, so its models default to off until piji has a
-     * Responses API provider.
-     */
+    /** Medium for reasoning models, off otherwise. */
     static ThinkingLevel defaultThinking(Model model) {
-        boolean openAiCompletions = model.provider().equals("openai") && model.api() == Api.OPENAI_COMPLETIONS;
-        return model.reasoning() && !openAiCompletions ? ThinkingLevel.MEDIUM : ThinkingLevel.OFF;
+        return model.reasoning() ? ThinkingLevel.MEDIUM : ThinkingLevel.OFF;
     }
 
     private SessionOptions sessionOptions(CliArgs args, Config config, SessionManager sessions)

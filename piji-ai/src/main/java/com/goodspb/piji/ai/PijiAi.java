@@ -6,6 +6,7 @@ import com.goodspb.piji.ai.internal.Http;
 import com.goodspb.piji.ai.provider.AnthropicProvider;
 import com.goodspb.piji.ai.provider.FauxProvider;
 import com.goodspb.piji.ai.provider.OpenAiCompletionsProvider;
+import com.goodspb.piji.ai.provider.OpenAiResponsesProvider;
 import java.net.ProxySelector;
 import java.net.http.HttpClient;
 import java.util.EnumMap;
@@ -177,7 +178,8 @@ public final class PijiAi {
         public Builder builtIns() {
             return provider(new FauxProvider())
                     .provider(new AnthropicProvider())
-                    .provider(new OpenAiCompletionsProvider());
+                    .provider(new OpenAiCompletionsProvider())
+                    .provider(new OpenAiResponsesProvider());
         }
 
         /**
@@ -192,7 +194,8 @@ public final class PijiAi {
             Objects.requireNonNull(client, "client");
             return provider(new FauxProvider())
                     .provider(new AnthropicProvider(client, env))
-                    .provider(new OpenAiCompletionsProvider(client, env));
+                    .provider(new OpenAiCompletionsProvider(client, env))
+                    .provider(new OpenAiResponsesProvider(client, env));
         }
 
         /**

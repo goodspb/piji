@@ -85,7 +85,7 @@ piji is library-first. The CLI sits on top of three modules you can use on their
 
 | Module | What it does |
 |---|---|
-| `piji-ai` | Streaming LLM API: messages, providers (Anthropic, OpenAI-compatible), model registry, tool schemas |
+| `piji-ai` | Streaming LLM API: messages, providers (Anthropic, OpenAI Responses, OpenAI-compatible), model registry, tool schemas |
 | `piji-agent` | The agent loop: tool calls, steering and follow-up messages, abort, events |
 | `piji-coding-agent` | Coding tools, system prompt, context files, skills, prompts, settings, sessions and compaction |
 

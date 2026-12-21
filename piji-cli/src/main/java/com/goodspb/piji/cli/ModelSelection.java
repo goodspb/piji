@@ -33,7 +33,7 @@ final class ModelSelection {
     private static Map<String, String> defaults() {
         var map = new LinkedHashMap<String, String>();
         map.put("anthropic", "claude-opus-5-5");
-        map.put("openai", "gpt-6.1-terra");
+        map.put("openai", "gpt-6.2-sol");
         map.put("deepseek", "deepseek-v4-pro");
         map.put("dashscope", "qwen3.8-max");
         map.put("moonshot", "kimi-k3.1-pro");

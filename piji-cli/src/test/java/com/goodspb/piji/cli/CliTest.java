@@ -299,11 +299,11 @@ class CliTest {
     }
 
     @Test
-    void thinkingDefaultsToOffForOpenAiOnChatCompletions() {
+    void thinkingDefaultsToMediumForReasoningModels() {
         ModelRegistry registry = ModelRegistry.builtIn();
 
-        assertThat(Cli.defaultThinking(registry.find("openai", "gpt-6.1-terra").orElseThrow()))
-                .isEqualTo(ThinkingLevel.OFF);
+        assertThat(Cli.defaultThinking(registry.find("openai", "gpt-6.2-sol").orElseThrow()))
+                .isEqualTo(ThinkingLevel.MEDIUM);
         assertThat(Cli.defaultThinking(registry.find("deepseek", "deepseek-v4-pro").orElseThrow()))
                 .isEqualTo(ThinkingLevel.MEDIUM);
         assertThat(Cli.defaultThinking(FauxProvider.SCRIPTED)).isEqualTo(ThinkingLevel.MEDIUM);
@@ -315,7 +315,7 @@ class CliTest {
         Set<String> withKeys = Set.of("openai", "deepseek");
 
         assertThat(ModelSelection.select(registry, null, null, Settings.EMPTY, withKeys::contains).id())
-                .isEqualTo("gpt-6.1-terra");
+                .isEqualTo("gpt-6.2-sol");
         assertThat(ModelSelection.select(registry, "deepseek", null, Settings.EMPTY, withKeys::contains).id())
                 .isEqualTo("deepseek-v4-pro");
         assertThat(ModelSelection.select(registry, null, "claude-sonnet-5-5", Settings.EMPTY, p -> false).provider())
