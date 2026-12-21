@@ -99,6 +99,22 @@ class AssistantStreamTest {
         }
 
         @Test
+        void toolCallKeepsItsSignature() {
+            var stream = new AssistantStream(MODEL, CancellationToken.none());
+            int i = stream.toolCallStart("c1", "read");
+            stream.toolCallDelta(i, "{\"path\":\"a\"}");
+            stream.toolCallSignature(i, "sig_1");
+            stream.toolCallEnd(i);
+            stream.done(StopReason.TOOL_USE);
+
+            drain(stream);
+
+            ToolCall call = stream.result().toolCalls().getFirst();
+            assertThat(call.thoughtSignature()).isEqualTo("sig_1");
+            assertThat(call.arguments().path("path").asString()).isEqualTo("a");
+        }
+
+        @Test
         void redactedThinkingIsCompleteAtOnce() {
             var stream = new AssistantStream(MODEL, CancellationToken.none());
             stream.redactedThinking("opaque");

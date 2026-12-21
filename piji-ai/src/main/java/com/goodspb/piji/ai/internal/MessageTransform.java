@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiFunction;
@@ -31,8 +32,8 @@ import java.util.function.UnaryOperator;
  * <ul>
  *   <li>Images become a placeholder note when the model does not accept images.
  *   <li>Thinking from another model is dropped: signatures only work for the model that made them, and
- *       readable thinking sent as text would look like part of the visible reply. Text from another model
- *       loses its signature for the same reason.
+ *       readable thinking sent as text would look like part of the visible reply. Text and tool calls from
+ *       another model lose their signatures for the same reason.
  *   <li>Tool call ids from another model are normalized to what the target API accepts, and the matching
  *       tool results follow.
  *   <li>Failed and aborted assistant turns are skipped; the model retries from the last good state.
@@ -194,12 +195,13 @@ public final class MessageTransform {
                         sameModel || text.signature() == null ? text : new TextContent(text.text()));
                 case ToolCall call -> {
                     String id = sameModel ? call.id() : normalize.apply(call.id(), message);
-                    if (id.equals(call.id())) {
-                        content.add(call);
-                    } else {
+                    if (!id.equals(call.id())) {
                         idMap.put(call.id(), id);
-                        content.add(new ToolCall(id, call.name(), call.arguments(), call.argumentsError()));
                     }
+                    String signature = sameModel ? call.thoughtSignature() : null;
+                    content.add(id.equals(call.id()) && Objects.equals(signature, call.thoughtSignature())
+                            ? call
+                            : new ToolCall(id, call.name(), call.arguments(), call.argumentsError(), signature));
                 }
             }
         }

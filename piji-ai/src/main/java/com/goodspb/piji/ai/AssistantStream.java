@@ -251,6 +251,19 @@ public final class AssistantStream implements AssistantEventStream {
     }
 
     /**
+     * Sets the provider signature of an open tool call, replacing any earlier one. Emits no event.
+     *
+     * @param index the block index from {@link #toolCallStart(String, String)}
+     * @param signature the opaque signature to send back with the call
+     */
+    public void toolCallSignature(int index, String signature) {
+        if (ended) {
+            return;
+        }
+        draft(index, ToolDraft.class).signature = signature;
+    }
+
+    /**
      * Closes a tool call and parses its arguments. Invalid JSON does not fail the stream: the call gets
      * empty arguments and an {@link ToolCall#argumentsError()} for the agent to report back.
      *
@@ -516,6 +529,7 @@ public final class AssistantStream implements AssistantEventStream {
         private final String id;
         private final String name;
         private final StringBuilder json = new StringBuilder();
+        private @Nullable String signature;
 
         private ToolDraft(String id, String name) {
             this.id = id;
@@ -525,13 +539,13 @@ public final class AssistantStream implements AssistantEventStream {
         /** The partial view: arguments stay empty until the call ends. */
         @Override
         public ToolCall toContent() {
-            return ToolCall.of(id, name, Json.MAPPER.createObjectNode());
+            return new ToolCall(id, name, Json.MAPPER.createObjectNode(), null, signature);
         }
 
         /** Parses the complete arguments text; called once, when the call ends. */
         private ToolCall parse() {
             var parsed = Json.parseArguments(json.toString());
-            return new ToolCall(id, name, parsed.arguments(), parsed.error());
+            return new ToolCall(id, name, parsed.arguments(), parsed.error(), signature);
         }
     }
 

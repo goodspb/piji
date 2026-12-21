@@ -233,6 +233,9 @@ public final class MessageJson {
         if (call.argumentsError() != null) {
             node.put("argumentsError", call.argumentsError());
         }
+        if (call.thoughtSignature() != null) {
+            node.put("thoughtSignature", call.thoughtSignature());
+        }
         return node;
     }
 
@@ -285,7 +288,7 @@ public final class MessageJson {
                         optionalText(block, "thinkingSignature"), block.path("redacted").asBoolean(false)));
                 case "toolCall" -> content.add(new ToolCall(text(block, "id"), text(block, "name"),
                         block.get("arguments") instanceof ObjectNode args ? args.deepCopy() : NODES.objectNode(),
-                        optionalText(block, "argumentsError")));
+                        optionalText(block, "argumentsError"), optionalText(block, "thoughtSignature")));
                 default -> throw new IllegalArgumentException("unknown assistant content type " + type);
             }
         }

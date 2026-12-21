@@ -65,6 +65,22 @@ class MessageTransformTest {
     }
 
     @Test
+    void toolCallSignaturesAreKeptOnlyForTheSameModel() {
+        var mine = new ToolCall("call_a", "read", json("{}"), null, "sig_1");
+        var theirs = new ToolCall("call_b", "read", json("{}"), null, "sig_2");
+
+        var out = apply(UserMessage.of("Hi"),
+                assistant(StopReason.TOOL_USE, mine),
+                result("call_a", false, new TextContent("ok")),
+                assistantFrom("openai", "gpt", StopReason.TOOL_USE, theirs),
+                result("call_b", false, new TextContent("ok")));
+
+        assertThat(((AssistantMessage) out.get(1)).toolCalls()).containsExactly(mine);
+        assertThat(((AssistantMessage) out.get(3)).toolCalls())
+                .containsExactly(new ToolCall("CALL_B", "read", json("{}"), null));
+    }
+
+    @Test
     void foreignToolCallIdsAreNormalizedAndResultsFollow() {
         var call = ToolCall.of("call_a", "read", json("{}"));
         var out = apply(UserMessage.of("Hi"),

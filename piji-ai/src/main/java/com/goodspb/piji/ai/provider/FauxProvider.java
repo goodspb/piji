@@ -336,6 +336,10 @@ public final class FauxProvider implements ApiProvider {
                     }
                     stream.toolCallDelta(index, chunk);
                 }
+                String signature = call.thoughtSignature();
+                if (signature != null) {
+                    stream.toolCallSignature(index, signature);
+                }
                 stream.toolCallEnd(index);
             }
         }
