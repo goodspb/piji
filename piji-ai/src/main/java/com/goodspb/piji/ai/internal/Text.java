@@ -35,4 +35,24 @@ public final class Text {
         }
         return out == null ? text : out.toString();
     }
+
+    /**
+     * Returns a short deterministic hash of a string, for shortening ids that are too long. The result matches
+     * pi's {@code shortHash}, so ids derived from the same input agree across both.
+     *
+     * @param text the string to hash
+     * @return the hash in base 36, at most 14 characters
+     */
+    public static String shortHash(String text) {
+        int h1 = 0xdeadbeef;
+        int h2 = 0x41c6ce57;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            h1 = (h1 ^ c) * (int) 2654435761L;
+            h2 = (h2 ^ c) * 1597334677;
+        }
+        h1 = ((h1 ^ (h1 >>> 16)) * (int) 2246822507L) ^ ((h2 ^ (h2 >>> 13)) * (int) 3266489909L);
+        h2 = ((h2 ^ (h2 >>> 16)) * (int) 2246822507L) ^ ((h1 ^ (h1 >>> 13)) * (int) 3266489909L);
+        return Integer.toUnsignedString(h2, 36) + Integer.toUnsignedString(h1, 36);
+    }
 }

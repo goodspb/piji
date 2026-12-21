@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.UnaryOperator;
 
 /**
@@ -64,6 +65,22 @@ public final class MessageTransform {
      */
     public static List<Message> apply(
             List<? extends Message> messages, Model model, UnaryOperator<String> normalizeToolCallId) {
+        return apply(messages, model, (id, source) -> normalizeToolCallId.apply(id));
+    }
+
+    /**
+     * Applies the transformation with an id normalizer that also sees the message the tool call comes from.
+     *
+     * @param messages the transcript
+     * @param model the model the request goes to
+     * @param normalizeToolCallId maps a tool call id from another model, given the assistant message that made
+     *     the call, to one the target API accepts
+     * @return the transformed transcript; the input is not changed
+     */
+    public static List<Message> apply(
+            List<? extends Message> messages,
+            Model model,
+            BiFunction<String, AssistantMessage, String> normalizeToolCallId) {
         var idMap = new HashMap<String, String>();
         var transformed = new ArrayList<Message>(messages.size());
         for (Message message : messages) {
@@ -140,7 +157,10 @@ public final class MessageTransform {
     }
 
     private static Message transform(
-            Message message, Model model, UnaryOperator<String> normalize, Map<String, String> idMap) {
+            Message message,
+            Model model,
+            BiFunction<String, AssistantMessage, String> normalize,
+            Map<String, String> idMap) {
         return switch (message) {
             case SystemMessage system -> system;
             case UserMessage user -> user;
@@ -155,7 +175,10 @@ public final class MessageTransform {
     }
 
     private static AssistantMessage transformAssistant(
-            AssistantMessage message, Model model, UnaryOperator<String> normalize, Map<String, String> idMap) {
+            AssistantMessage message,
+            Model model,
+            BiFunction<String, AssistantMessage, String> normalize,
+            Map<String, String> idMap) {
         boolean sameModel = message.provider().equals(model.provider())
                 && message.api() == model.api()
                 && message.model().equals(model.id());
@@ -170,7 +193,7 @@ public final class MessageTransform {
                 case TextContent text -> content.add(
                         sameModel || text.signature() == null ? text : new TextContent(text.text()));
                 case ToolCall call -> {
-                    String id = sameModel ? call.id() : normalize.apply(call.id());
+                    String id = sameModel ? call.id() : normalize.apply(call.id(), message);
                     if (id.equals(call.id())) {
                         content.add(call);
                     } else {
