@@ -9,6 +9,7 @@ import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.coding.AgentSession;
 import com.goodspb.piji.coding.BashResult;
 import com.goodspb.piji.coding.compaction.Compactor;
+import com.goodspb.piji.coding.session.AgentEventJson;
 import com.goodspb.piji.coding.session.MessageJson;
 import com.goodspb.piji.coding.session.SessionManager;
 import java.io.BufferedInputStream;
@@ -295,7 +296,7 @@ final class RpcMode {
         var future = CompletableFuture.runAsync(() -> {
             try {
                 Compactor.Result result = current.compact(instructions.isEmpty() ? null : instructions);
-                write(success(id, "compact").set("data", JsonEvents.compactionResult(result)));
+                write(success(id, "compact").set("data", AgentEventJson.compactionResult(result)));
             } catch (RuntimeException e) {
                 write(error(id, "compact", e.getMessage() == null ? e.toString() : e.getMessage()));
             }
@@ -438,8 +439,8 @@ final class RpcMode {
     // ---- output --------------------------------------------------------------------------------------
 
     private void bind(AgentSession target) {
-        subscriptions.add(target.subscribe(event -> writeEvent(JsonEvents.encode(event))));
-        subscriptions.add(target.subscribeCompaction(event -> writeEvent(JsonEvents.encode(event))));
+        subscriptions.add(target.subscribe(event -> writeEvent(AgentEventJson.encode(event))));
+        subscriptions.add(target.subscribeCompaction(event -> writeEvent(AgentEventJson.encode(event))));
     }
 
     private void unbind() {

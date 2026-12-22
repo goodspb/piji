@@ -1,4 +1,4 @@
-package com.goodspb.piji.cli;
+package com.goodspb.piji.coding.session;
 
 import com.goodspb.piji.agent.AgentEvent;
 import com.goodspb.piji.agent.AgentMessage;
@@ -11,7 +11,6 @@ import com.goodspb.piji.ai.ToolResultMessage;
 import com.goodspb.piji.ai.Usage;
 import com.goodspb.piji.coding.CompactionEvent;
 import com.goodspb.piji.coding.compaction.Compactor;
-import com.goodspb.piji.coding.session.MessageJson;
 import java.util.Locale;
 import java.util.List;
 import tools.jackson.databind.node.ArrayNode;
@@ -19,15 +18,16 @@ import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Turns agent events into the JSON lines of {@code --mode json}, in Pi's wire format: a snake_case
- * {@code type}, camelCase fields, timestamps in epoch milliseconds. Like Pi's {@code toJsonEvent},
- * {@code message_update} leaves out the growing message and carries only the delta and the usage.
+ * Encodes agent events as JSON objects in Pi's wire format: a snake_case {@code type}, camelCase fields,
+ * timestamps in epoch milliseconds. The CLI writes them in {@code --mode json} and RPC mode, and process
+ * extensions receive them. Like Pi's {@code toJsonEvent}, {@code message_update} leaves out the growing message
+ * and carries only the delta and the usage.
  */
-final class JsonEvents {
+public final class AgentEventJson {
 
     private static final JsonNodeFactory NODES = JsonNodeFactory.instance;
 
-    private JsonEvents() {}
+    private AgentEventJson() {}
 
     /**
      * Encodes one event.
@@ -35,7 +35,7 @@ final class JsonEvents {
      * @param event the event
      * @return the JSON object
      */
-    static ObjectNode encode(AgentEvent event) {
+    public static ObjectNode encode(AgentEvent event) {
         return switch (event) {
             case AgentEvent.AgentStart start -> typed("agent_start");
             case AgentEvent.TurnStart start -> typed("turn_start");
@@ -72,7 +72,7 @@ final class JsonEvents {
      * @param event the event
      * @return the JSON object
      */
-    static ObjectNode encode(CompactionEvent event) {
+    public static ObjectNode encode(CompactionEvent event) {
         String reason = event.reason().name().toLowerCase(Locale.ROOT);
         return switch (event) {
             case CompactionEvent.Start start -> typed("compaction_start").put("reason", reason);
@@ -90,8 +90,13 @@ final class JsonEvents {
         };
     }
 
-    /** Encodes a compaction result as Pi's {@code CompactionResult}, with the summary's usage added. */
-    static ObjectNode compactionResult(Compactor.Result result) {
+    /**
+     * Encodes a compaction result as Pi's {@code CompactionResult}, with the summary's usage added.
+     *
+     * @param result the compaction result
+     * @return the JSON object
+     */
+    public static ObjectNode compactionResult(Compactor.Result result) {
         var node = NODES.objectNode().put("summary", result.summary())
                 .put("firstKeptEntryId", result.firstKeptEntryId()).put("tokensBefore", result.tokensBefore());
         node.set("usage", usage(result.usage()));
@@ -125,7 +130,7 @@ final class JsonEvents {
     }
 
     /** Encodes a streaming event without its partial message. */
-    static ObjectNode assistantEvent(AssistantEvent event) {
+    private static ObjectNode assistantEvent(AssistantEvent event) {
         return switch (event) {
             case AssistantEvent.Start e -> typed("start");
             case AssistantEvent.TextStart e -> indexed("text_start", e.index());
@@ -152,8 +157,7 @@ final class JsonEvents {
         };
     }
 
-    /** Encodes a transcript message. */
-    static ObjectNode message(AgentMessage message) {
+    private static ObjectNode message(AgentMessage message) {
         return MessageJson.encode(message);
     }
 
@@ -161,7 +165,14 @@ final class JsonEvents {
         return MessageJson.encode(message);
     }
 
-    private static ObjectNode toolResult(ToolResult result) {
+    /**
+     * Encodes a tool result as {@code {content, details}}, the shape of {@code tool_execution_end}'s
+     * {@code result}.
+     *
+     * @param result the tool result
+     * @return the JSON object
+     */
+    public static ObjectNode toolResult(ToolResult result) {
         var node = NODES.objectNode();
         node.set("content", MessageJson.contents(result.content()));
         node.set("details", result.details() == null ? NODES.nullNode() : result.details());
@@ -172,8 +183,7 @@ final class JsonEvents {
         return MessageJson.usage(usage);
     }
 
-    /** Pi's stop reason names. */
-    static String stopReason(StopReason reason) {
+    private static String stopReason(StopReason reason) {
         return MessageJson.stopReason(reason);
     }
 

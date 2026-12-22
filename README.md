@@ -80,12 +80,24 @@ messages, as Pi does; `/compact` does it on demand. Tune it in `~/.piji/settings
 {"compaction": {"enabled": true, "reserveTokens": 16384, "keepRecentTokens": 20000}}
 ```
 
-Extensions are Java jars that add tools, commands and event handlers (see [Libraries](#libraries)). The JVM
-build loads every jar in `.piji/extensions/` and `~/.piji/extensions/`, the jars or directories listed in the
-`extensions` setting, and those given with `-e <path>`; `--no-extensions` keeps only the `-e` ones. Extension
-commands show in `/help`. The native binary cannot load jars, so use `piji-<version>-jvm.zip` for extensions.
-An extension runs with your permissions, and a project's `.piji/extensions/` is loaded too, so only run piji
-in repositories you trust.
+Extensions add tools, commands and event handlers. They come in two kinds:
+
+- **Jars** (see [Libraries](#libraries)). The JVM build loads every jar in `.piji/extensions/` and
+  `~/.piji/extensions/`, the jars or directories listed in the `extensions` setting, and those given with
+  `-e <path>`. The native binary cannot load jars, so use `piji-<version>-jvm.zip` for them.
+- **Processes**, written in any language, that talk JSON-RPC over stdin and stdout
+  ([protocol](docs/extensions.md)). Both builds run them. List the command in the `extensions` setting; it runs
+  in the directory of the settings file:
+
+  ```json
+  {"extensions": [{"command": ["python3", "extensions/todo.py"]}]}
+  ```
+
+  [`examples/process-extension/todo.py`](examples/process-extension/todo.py) is the todo extension in Python.
+
+`--no-extensions` keeps only the `-e` jars. Extension commands show in `/help`. An extension runs with your
+permissions, and a project's `.piji/extensions/` and `.piji/settings.json` are used too, so only run piji in
+repositories you trust.
 
 `--mode rpc` keeps piji running and takes JSON commands on stdin (`prompt`, `steer`, `abort`, `set_model`,
 `compact`, `bash`, ...), writing responses and events to stdout, one per line. Editors and programs in other
@@ -125,6 +137,9 @@ CLI, list its class in `META-INF/services/com.goodspb.piji.coding.extension.Piji
 ./gradlew :examples:extension:jar
 mkdir -p ~/.piji/extensions && cp examples/extension/build/libs/extension-*.jar ~/.piji/extensions/
 ```
+
+`ExtensionLoader.load` finds and loads extensions as the CLI does, and `ProcessExtension` runs a process
+extension in a session of your own.
 
 ## Build from source
 

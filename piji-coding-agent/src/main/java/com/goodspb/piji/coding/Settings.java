@@ -2,6 +2,7 @@ package com.goodspb.piji.coding;
 
 import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.coding.compaction.CompactionSettings;
+import com.goodspb.piji.coding.extension.ProcessExtension;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -10,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.core.JacksonException;
@@ -35,6 +37,8 @@ import tools.jackson.databind.node.ObjectNode;
  * @param extensionPaths the {@code extensions} entries that name a file or directory, global ones first; each
  *     global path is resolved against the global configuration directory and each project path against the
  *     project's {@code .piji} directory, as Pi does
+ * @param extensionProcesses the {@code extensions} entries that are {@code {"command": [...]}} objects, global
+ *     ones first; each runs in the directory of the file that names it
  */
 public record Settings(
         @Nullable String defaultProvider,
@@ -44,11 +48,12 @@ public record Settings(
         @Nullable String shellPath,
         @Nullable String httpProxy,
         CompactionSettings compaction,
-        List<Path> extensionPaths) {
+        List<Path> extensionPaths,
+        List<ProcessExtension.Config> extensionProcesses) {
 
     /** No settings. */
     public static final Settings EMPTY =
-            new Settings(null, null, null, null, null, null, CompactionSettings.DEFAULT, List.of());
+            new Settings(null, null, null, null, null, null, CompactionSettings.DEFAULT, List.of(), List.of());
 
     /** The tools enabled when {@code defaultTools} does not change them, as in Pi. */
     public static final List<String> DEFAULT_TOOL_NAMES = List.of("read", "bash", "edit", "write");
@@ -67,10 +72,12 @@ public record Settings(
      * @param httpProxy the proxy URL, or {@code null}
      * @param compaction the compaction settings
      * @param extensionPaths the extension files and directories
+     * @param extensionProcesses the extension processes
      */
     public Settings {
         defaultTools = defaultTools == null ? null : List.copyOf(defaultTools);
         extensionPaths = List.copyOf(extensionPaths);
+        extensionProcesses = List.copyOf(extensionProcesses);
     }
 
     /**
@@ -89,15 +96,16 @@ public record Settings(
         ObjectNode project = read(projectDir.resolve(FILE_NAME), warnings);
         Settings merged = of(global, project, warnings);
         var paths = new ArrayList<Path>();
-        paths.addAll(extensionPaths(global, agentDir, warnings));
-        paths.addAll(extensionPaths(project, projectDir, warnings));
+        var processes = new ArrayList<ProcessExtension.Config>();
+        extensions(global, agentDir, paths, processes, warnings);
+        extensions(project, projectDir, paths, processes, warnings);
         return new Settings(merged.defaultProvider, merged.defaultModel, merged.defaultThinkingLevel,
-                merged.defaultTools, merged.shellPath, merged.httpProxy, merged.compaction, paths);
+                merged.defaultTools, merged.shellPath, merged.httpProxy, merged.compaction, paths, processes);
     }
 
     /**
-     * Merges two parsed settings objects. Extension paths need the files' directories, so only
-     * {@link #load} reads them; here they are empty.
+     * Merges two parsed settings objects. Extensions need the files' directories, so only {@link #load} reads
+     * them; here they are empty.
      *
      * @param global the global settings
      * @param project the project settings, which win
@@ -116,6 +124,7 @@ public record Settings(
                 string(merged, "shellPath", warnings),
                 string(object(global), "httpProxy", warnings),
                 compaction(merged, warnings),
+                List.of(),
                 List.of());
     }
 
@@ -237,28 +246,51 @@ public record Settings(
     }
 
     /**
-     * The {@code extensions} entries of one file that are paths, resolved against the file's directory. Other
-     * entries are skipped with a warning.
+     * Reads the {@code extensions} entries of one file: a string is a path, resolved against the file's
+     * directory; an object with a {@code command} list is a process that runs in that directory. Other entries
+     * are skipped with a warning.
      */
-    private static List<Path> extensionPaths(JsonNode settings, Path baseDir, Consumer<String> warnings) {
+    private static void extensions(JsonNode settings, Path baseDir, List<Path> paths,
+            List<ProcessExtension.Config> processes, Consumer<String> warnings) {
         JsonNode value = settings.get("extensions");
         if (value == null || value.isNull()) {
-            return List.of();
+            return;
         }
         if (!value.isArray()) {
             warnings.accept("Ignoring setting extensions: expected a list");
-            return List.of();
+            return;
         }
-        var paths = new ArrayList<Path>();
         for (JsonNode item : value) {
+            if (item.isObject()) {
+                processCommand(item).ifPresentOrElse(
+                        command -> processes.add(new ProcessExtension.Config(command, baseDir)),
+                        () -> warnings.accept(
+                                "Ignoring an extensions entry: command must be a non-empty list of strings"));
+                continue;
+            }
             String text = item.isString() ? item.asString().trim() : "";
             if (text.isEmpty()) {
-                warnings.accept("Ignoring an extensions entry: expected a path");
+                warnings.accept("Ignoring an extensions entry: expected a path or an object with a command");
                 continue;
             }
             paths.add(baseDir.resolve(expandHome(text)).normalize());
         }
-        return paths;
+    }
+
+    /** The {@code command} of a process entry, if it is a non-empty list of non-blank strings. */
+    private static Optional<List<String>> processCommand(JsonNode entry) {
+        JsonNode command = entry.path("command");
+        if (!command.isArray() || command.isEmpty()) {
+            return Optional.empty();
+        }
+        var parts = new ArrayList<String>();
+        for (JsonNode part : command) {
+            if (!part.isString() || part.asString().isBlank()) {
+                return Optional.empty();
+            }
+            parts.add(part.asString());
+        }
+        return Optional.of(parts);
     }
 
     /** A leading {@code ~} is the user's home directory, as in Pi's path settings. */

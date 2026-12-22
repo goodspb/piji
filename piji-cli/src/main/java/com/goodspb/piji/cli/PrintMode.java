@@ -8,6 +8,8 @@ import com.goodspb.piji.ai.ImageContent;
 import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.coding.AgentSession;
+import com.goodspb.piji.coding.session.AgentEventJson;
+import com.goodspb.piji.coding.session.MessageJson;
 import java.io.PrintStream;
 import java.util.List;
 import java.util.concurrent.CompletionException;
@@ -46,10 +48,10 @@ final class PrintMode {
             out.println(session.sessionManager().header().toJson().toString());
         }
         var subscription = mode == CliArgs.Mode.JSON
-                ? session.subscribe(event -> out.println(JsonEvents.encode(event).toString()))
+                ? session.subscribe(event -> out.println(AgentEventJson.encode(event).toString()))
                 : null;
         var compactions = mode == CliArgs.Mode.JSON
-                ? session.subscribeCompaction(event -> out.println(JsonEvents.encode(event).toString()))
+                ? session.subscribeCompaction(event -> out.println(AgentEventJson.encode(event).toString()))
                 : null;
         try {
             for (int i = 0; i < prompts.size(); i++) {
@@ -80,7 +82,7 @@ final class PrintMode {
         if (last.stopReason() == StopReason.ERROR || last.stopReason() == StopReason.ABORTED) {
             err.println(last.errorMessage() != null
                     ? last.errorMessage()
-                    : "Request " + JsonEvents.stopReason(last.stopReason()));
+                    : "Request " + MessageJson.stopReason(last.stopReason()));
             return Cli.EXIT_ERROR;
         }
         for (AssistantContent block : last.content()) {

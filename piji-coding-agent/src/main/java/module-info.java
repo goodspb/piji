@@ -12,4 +12,7 @@ module com.goodspb.piji.coding {
     exports com.goodspb.piji.coding.resources;
     exports com.goodspb.piji.coding.session;
     exports com.goodspb.piji.coding.tools;
+
+    // Extension jars declare their extensions as services (JVM only).
+    uses com.goodspb.piji.coding.extension.PijiExtension;
 }

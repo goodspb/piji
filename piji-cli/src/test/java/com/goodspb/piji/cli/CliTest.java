@@ -362,7 +362,7 @@ class CliTest {
     void settingsDefaultModelIsUsedOnlyWhenItsProviderHasAKey() throws Exception {
         ModelRegistry registry = ModelRegistry.builtIn();
         var settings = new Settings("deepseek", "deepseek-flash", null, null, null, null, CompactionSettings.DEFAULT,
-                List.of());
+                List.of(), List.of());
 
         assertThat(ModelSelection.select(registry, null, null, settings, p -> true).id())
                 .isEqualTo("deepseek-flash");
@@ -528,6 +528,65 @@ class CliTest {
         assertThat(lastUserText(0)).isEqualTo("/hello there");
         assertThat(requests).hasSize(1);
         assertThat(err()).contains("hello again");
+    }
+
+    /** A process extension in plain Java: a command /ping that notifies "pong" and its working directory. */
+    private static final String PING = """
+            import java.io.BufferedReader;
+            import java.io.InputStreamReader;
+            import java.nio.file.Path;
+            import java.util.regex.Matcher;
+            import java.util.regex.Pattern;
+
+            public class Ping {
+                public static void main(String[] args) throws Exception {
+                    var in = new BufferedReader(new InputStreamReader(System.in));
+                    Pattern id = Pattern.compile("\\"id\\":(\\\\d+)");
+                    String line;
+                    while ((line = in.readLine()) != null) {
+                        Matcher match = id.matcher(line);
+                        if (!match.find()) {
+                            continue;
+                        }
+                        String request = match.group(1);
+                        if (line.contains("\\"method\\":\\"initialize\\"")) {
+                            send(request, "{\\"commands\\":[{\\"name\\":\\"ping\\",\\"description\\":\\"Ping\\"}]}");
+                        } else if (line.contains("\\"method\\":\\"command/run\\"")) {
+                            String dir = Path.of("").toAbsolutePath().getFileName().toString();
+                            System.out.println("{\\"jsonrpc\\":\\"2.0\\",\\"id\\":1000,\\"method\\":\\"notify\\","
+                                    + "\\"params\\":{\\"message\\":\\"pong in " + dir + "\\"}}");
+                            System.out.flush();
+                            in.readLine();
+                            send(request, "null");
+                        }
+                    }
+                }
+
+                static void send(String id, String result) {
+                    System.out.println("{\\"jsonrpc\\":\\"2.0\\",\\"id\\":" + id + ",\\"result\\":" + result + "}");
+                    System.out.flush();
+                }
+            }
+            """;
+
+    @Test
+    @Timeout(60)
+    void extensionProcessesStartFromTheSettingsInTheirDirectoryUnlessDiscoveryIsOff() throws Exception {
+        writeFile(cwd.resolve(".piji/Ping.java"), PING);
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        writeFile(cwd.resolve(".piji/settings.json"),
+                "{\"extensions\": [{\"command\": [\"" + java.replace("\\", "\\\\") + "\", \"Ping.java\"]}]}");
+        enqueue(FauxProvider.text("model answer"));
+
+        assertThat(run("-p", "--model", "faux/faux-1", "/ping")).isZero();
+        String first = err();
+        err.reset();
+        assertThat(run("-p", "-ne", "--model", "faux/faux-1", "/ping")).isZero();
+
+        assertThat(first).contains("pong in .piji");
+        assertThat(err()).doesNotContain("pong");
+        assertThat(requests).hasSize(1);
+        assertThat(lastUserText(0)).isEqualTo("/ping");
     }
 
     private String lastUserText(int request) {

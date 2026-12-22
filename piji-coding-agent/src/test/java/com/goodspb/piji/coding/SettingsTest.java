@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.coding.compaction.CompactionSettings;
+import com.goodspb.piji.coding.extension.ProcessExtension;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -129,19 +130,25 @@ class SettingsTest {
     }
 
     @Test
-    void extensionPathsComeFromBothFilesRelativeToTheirDirectories() throws Exception {
+    void extensionsComeFromBothFilesRelativeToTheirDirectories() throws Exception {
         Files.writeString(agentDir.resolve("settings.json"), """
-                {"extensions": ["ext/a.jar", "/opt/b.jar", 3]}""");
+                {"extensions": ["ext/a.jar", {"command": ["node", "g.js"]}, "/opt/b.jar", 3]}""");
         Files.createDirectories(cwd.resolve(".piji"));
         Files.writeString(cwd.resolve(".piji/settings.json"), """
-                {"extensions": ["../tools/c.jar", {"command": ["python3", "d.py"]}]}""");
+                {"extensions": ["../tools/c.jar", {"command": ["python3", "d.py"]}, {"command": []},
+                                {"command": ["x", 1]}, {"name": "e"}]}""");
 
         Settings settings = Settings.load(cwd, agentDir, warnings::add);
 
         assertThat(settings.extensionPaths()).containsExactly(
                 agentDir.resolve("ext/a.jar"), Path.of("/opt/b.jar"), cwd.resolve("tools/c.jar"));
+        assertThat(settings.extensionProcesses()).containsExactly(
+                new ProcessExtension.Config(List.of("node", "g.js"), agentDir),
+                new ProcessExtension.Config(List.of("python3", "d.py"), cwd.resolve(".piji")));
+        String badCommand = "Ignoring an extensions entry: command must be a non-empty list of strings";
         assertThat(warnings).containsExactly(
-                "Ignoring an extensions entry: expected a path", "Ignoring an extensions entry: expected a path");
+                "Ignoring an extensions entry: expected a path or an object with a command",
+                badCommand, badCommand, badCommand);
 
         warnings.clear();
         Files.writeString(agentDir.resolve("settings.json"), """

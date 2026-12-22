@@ -1,4 +1,4 @@
-package com.goodspb.piji.cli;
+package com.goodspb.piji.coding.internal;
 
 import com.goodspb.piji.coding.extension.PijiExtension;
 import java.io.IOException;
@@ -21,7 +21,7 @@ import java.util.stream.Stream;
  * same places; piji discovers jars. Each jar gets its own class loader, whose parent is piji's, so a jar holds only
  * its own classes. A native image cannot load classes at run time, so it only reports the jars it skips.
  */
-final class ExtensionJars {
+public final class ExtensionJars {
 
     /** Set by GraalVM in a native image. */
     private static final String NATIVE_IMAGE_PROPERTY = "org.graalvm.nativeimage.imagecode";
@@ -34,26 +34,26 @@ final class ExtensionJars {
      *
      * @return {@code true} in a native image
      */
-    static boolean inNativeImage() {
+    public static boolean inNativeImage() {
         return System.getProperty(NATIVE_IMAGE_PROPERTY) != null;
     }
 
     /**
      * Finds the jars to load, as Pi's {@code discoverAndLoadExtensions}: the project's {@code .piji/extensions},
-     * the global {@code extensions} directory, the paths from the settings, then the {@code -e} paths. Discovery
-     * skips the first three; {@code -e} paths are always used. A directory stands for the jars directly in it, in
+     * the global {@code extensions} directory, the paths from the settings, then the explicit paths. Without
+     * discovery only the explicit paths are used. A directory stands for the jars directly in it, in
      * name order. A jar found twice is kept at its first place.
      *
      * @param cwd the working directory
      * @param agentDir the global configuration directory, normally {@code ~/.piji}
      * @param settingPaths the {@code extensions} paths from the settings, already resolved
-     * @param cliPaths the {@code -e} paths, resolved against {@code cwd}
-     * @param discover whether to use the directories and the settings, that is, without {@code --no-extensions}
+     * @param cliPaths the explicit paths, such as the CLI's {@code -e} paths, resolved against {@code cwd}
+     * @param discover whether to use the directories and the settings
      * @param warn receives a message for each path that is missing or is not a jar
      * @return the jars, in load order
      */
-    static List<Path> find(Path cwd, Path agentDir, List<Path> settingPaths, List<String> cliPaths, boolean discover,
-            Consumer<String> warn) {
+    public static List<Path> find(Path cwd, Path agentDir, List<Path> settingPaths, List<String> cliPaths,
+            boolean discover, Consumer<String> warn) {
         var jars = new LinkedHashSet<Path>();
         if (discover) {
             jars.addAll(jarsIn(cwd.resolve(".piji").resolve("extensions"), warn));
@@ -72,7 +72,7 @@ final class ExtensionJars {
      * @param warn receives a message for each jar skipped
      * @return the extensions, jar by jar in declaration order
      */
-    static List<PijiExtension> load(List<Path> jars, Consumer<String> warn) {
+    public static List<PijiExtension> load(List<Path> jars, Consumer<String> warn) {
         var extensions = new ArrayList<PijiExtension>();
         for (Path jar : jars) {
             extensions.addAll(loadJar(jar, warn));

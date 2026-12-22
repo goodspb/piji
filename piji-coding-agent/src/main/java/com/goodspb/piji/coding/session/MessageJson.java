@@ -350,8 +350,14 @@ public final class MessageJson {
         };
     }
 
-    /** Decodes user content: a plain string or an array of text and image blocks. */
-    static List<UserContent> userContents(@Nullable JsonNode node) {
+    /**
+     * Decodes user content, such as a tool result's: a plain string or an array of text and image blocks.
+     *
+     * @param node the JSON value; {@code null} or JSON null stands for no content
+     * @return the content blocks
+     * @throws IllegalArgumentException if a block is not text or an image
+     */
+    public static List<UserContent> userContents(@Nullable JsonNode node) {
         if (node == null || node.isNull()) {
             return List.of();
         }

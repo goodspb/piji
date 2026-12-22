@@ -7,6 +7,7 @@ set -eu
 bin=${1:-piji-cli/build/native/nativeCompile/piji}
 [ -x "$bin" ] || { echo "No executable at $bin; run ./gradlew :piji-cli:nativeCompile first" >&2; exit 1; }
 bin=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")
+root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/home" "$work/project"
@@ -70,8 +71,19 @@ expanded=$(run -p --model faux/echo '/review "error handling" tests' 2>/dev/null
 mkdir -p .piji/extensions
 printf 'not really a jar' >.piji/extensions/demo.jar
 skipped=$(run -p --model faux/echo "ext" 2>&1 >/dev/null)
-echo "$skipped" | grep -q "1 extension jar(s) skipped: extensions need the JVM distribution" ||
+echo "$skipped" | grep -q "1 extension jar(s) skipped: jar extensions need the JVM distribution" ||
     fail "no warning for the skipped extension jar: '$skipped'"
 rm -r .piji/extensions
+
+# Process extensions do run in a native image: the Python example answers /todos.
+if command -v python3 >/dev/null 2>&1; then
+    printf '{"extensions": [{"command": ["python3", "%s"]}]}\n' "$root/examples/process-extension/todo.py" \
+        >.piji/settings.json
+    todos=$(run -p --model faux/echo "/todos" 2>&1 >/dev/null)
+    echo "$todos" | grep -q "No todos." || fail "the Python extension did not answer /todos: '$todos'"
+    rm .piji/settings.json
+else
+    echo "python3 not found: skipping the process extension check" >&2
+fi
 
 echo "native smoke test passed: $version"

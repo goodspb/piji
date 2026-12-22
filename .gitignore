@@ -13,6 +13,9 @@ build/
 .settings/
 bin/
 
+# Python (examples)
+__pycache__/
+
 # OS
 .DS_Store
 
@@ -21,3 +24,4 @@ bin/
 
 # Local design notes, kept out of the repository
 SPEC.md
+SPEC-*.md

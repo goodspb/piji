@@ -1,4 +1,4 @@
-package com.goodspb.piji.cli;
+package com.goodspb.piji.coding.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

@@ -12,6 +12,7 @@ import com.goodspb.piji.coding.ContextFiles;
 import com.goodspb.piji.coding.FileArguments;
 import com.goodspb.piji.coding.SessionOptions;
 import com.goodspb.piji.coding.Settings;
+import com.goodspb.piji.coding.extension.ExtensionLoader;
 import com.goodspb.piji.coding.extension.PijiExtension;
 import com.goodspb.piji.coding.resources.Prompt;
 import com.goodspb.piji.coding.resources.Prompts;
@@ -216,19 +217,15 @@ final class Cli {
         };
     }
 
-    /** The extensions of the jars found as Pi finds extension files; a native image skips them with a warning. */
+    /** The extension jars and processes; a native image skips the jars with a warning. */
     private List<PijiExtension> extensions(CliArgs args, Config config) {
-        List<Path> jars = ExtensionJars.find(environment.cwd(), config.agentDir(), config.settings().extensionPaths(),
+        ExtensionLoader.Result loaded = ExtensionLoader.load(environment.cwd(), config.agentDir(), config.settings(),
                 args.extensions(), !args.noExtensions(), config.warn());
-        if (jars.isEmpty()) {
-            return List.of();
+        if (!loaded.skippedJars().isEmpty()) {
+            config.warn().accept(loaded.skippedJars().size() + " extension jar(s) skipped: jar extensions need the "
+                    + "JVM distribution, piji-" + version() + "-jvm.zip");
         }
-        if (ExtensionJars.inNativeImage()) {
-            config.warn().accept(jars.size() + " extension jar(s) skipped: extensions need the JVM distribution, "
-                    + "piji-" + version() + "-jvm.zip");
-            return List.of();
-        }
-        return ExtensionJars.load(jars, config.warn());
+        return loaded.extensions();
     }
 
     /** What every command reads from {@code ~/.piji} and the project before it runs. */
