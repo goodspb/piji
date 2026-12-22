@@ -116,6 +116,20 @@ piji is library-first. The CLI sits on top of three modules you can use on their
 [`examples/minimal-agent`](examples/minimal-agent) shows a hand-written agent loop on `piji-ai`. The libraries
 are not published to Maven Central yet.
 
+[`examples/http-agent`](examples/http-agent) serves an agent over HTTP with only `piji-agent` and the JDK's
+HTTP server. Each conversation keeps its own `Agent`, and each reply streams as server-sent events
+(`text_delta`, `tool_start`, `tool_end`, `done`). The example has one tool, `current_time`. Run it with a model
+whose API key is in the environment, or with no model to use a scripted offline one, then open
+`http://127.0.0.1:8080/` for a chat page, or use curl:
+
+```sh
+./gradlew :examples:http-agent:run --args="anthropic/claude-sonnet-5-5"
+id=$(curl -s -X POST localhost:8080/sessions | jq -r .id)
+curl -N -X POST localhost:8080/sessions/$id/messages -d '{"text": "What time is it in Tokyo?"}'
+```
+
+It listens on the loopback address only and has no authentication; add your own before serving others.
+
 Extensions add tools and commands to a coding session and react to its events. An extension implements
 `PijiExtension` and is passed to `SessionOptions.Builder.extensions`:
 

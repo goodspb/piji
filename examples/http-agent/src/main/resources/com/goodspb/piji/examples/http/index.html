@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>piji http-agent</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; color: #222; }
+  #log { display: flex; flex-direction: column; gap: .6rem; margin-bottom: 1rem; }
+  .msg { padding: .5rem .75rem; border-radius: .5rem; white-space: pre-wrap; }
+  .user { background: #e8f0fe; align-self: flex-end; }
+  .assistant { background: #f3f3f3; }
+  .tool { font: 13px ui-monospace, monospace; color: #555; border-left: 3px solid #bbb; padding-left: .5rem; }
+  .error { color: #b00020; }
+  form { display: flex; gap: .5rem; }
+  input { flex: 1; padding: .5rem; font: inherit; }
+  button { padding: .5rem 1rem; font: inherit; }
+</style>
+</head>
+<body>
+<h1>piji http-agent</h1>
+<div id="log"></div>
+<form id="form">
+  <input id="text" placeholder="Ask something, such as: What time is it in Asia/Tokyo?" autocomplete="off" autofocus>
+  <button id="send">Send</button>
+  <button id="stop" type="button" disabled>Stop</button>
+</form>
+<script>
+const log = document.getElementById("log");
+const form = document.getElementById("form");
+const input = document.getElementById("text");
+const send = document.getElementById("send");
+const stop = document.getElementById("stop");
+let session = null;
+
+function add(kind, text) {
+  const div = document.createElement("div");
+  div.className = kind;
+  div.textContent = text;
+  log.appendChild(div);
+  div.scrollIntoView();
+  return div;
+}
+
+async function sessionId() {
+  if (!session) {
+    const response = await fetch("/sessions", { method: "POST" });
+    session = (await response.json()).id;
+  }
+  return session;
+}
+
+function handle(name, data, state) {
+  if (name === "text_delta") {
+    state.reply = state.reply || add("msg assistant", "");
+    state.reply.textContent += data.delta;
+  } else if (name === "tool_start") {
+    state.reply = null;
+    add("tool", "→ " + data.name + " " + JSON.stringify(data.args));
+  } else if (name === "tool_end") {
+    add("tool" + (data.isError ? " error" : ""), "← " + data.text);
+  } else if (name === "error") {
+    add("msg error", data.message);
+  } else if (name === "done") {
+    add("tool", "done: " + data.stopReason + (data.usage ? ", " + data.usage.inputTokens + " in / "
+        + data.usage.outputTokens + " out tokens" : ""));
+  }
+}
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = "";
+  add("msg user", text);
+  send.disabled = true;
+  stop.disabled = false;
+  try {
+    const id = await sessionId();
+    const response = await fetch("/sessions/" + id + "/messages", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text })
+    });
+    if (!response.ok) {
+      add("msg error", (await response.json()).error);
+      return;
+    }
+    // EventSource only does GET, so read the event stream by hand: frames end with a blank line.
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    const state = { reply: null };
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      let end;
+      while ((end = buffer.indexOf("\n\n")) >= 0) {
+        const frame = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        const name = /^event: (.*)$/m.exec(frame)?.[1];
+        const data = /^data: (.*)$/m.exec(frame)?.[1];
+        if (name && data) handle(name, JSON.parse(data), state);
+      }
+    }
+  } catch (error) {
+    add("msg error", String(error));
+  } finally {
+    send.disabled = false;
+    stop.disabled = true;
+    input.focus();
+  }
+});
+
+stop.addEventListener("click", () => {
+  if (session) fetch("/sessions/" + session + "/abort", { method: "POST" });
+});
+</script>
+</body>
+</html>
