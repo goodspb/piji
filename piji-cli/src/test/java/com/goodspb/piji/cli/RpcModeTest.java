@@ -160,8 +160,13 @@ class RpcModeTest {
         send("{\"type\":\"prompt\",\"message\":\"Hello\"}");
         event("agent_end");
 
-        send("{\"id\":\"s\",\"type\":\"get_state\"}");
-        JsonNode state = response("get_state").path("data");
+        // agent_end reaches listeners before the run ends, so the state may still say streaming for a moment.
+        JsonNode state;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        do {
+            send("{\"id\":\"s\",\"type\":\"get_state\"}");
+            state = response("get_state").path("data");
+        } while (state.path("isStreaming").asBoolean() && System.nanoTime() < deadline);
         send("{\"type\":\"get_messages\"}");
         JsonNode messages = response("get_messages").at("/data/messages");
 
