@@ -12,6 +12,7 @@ import com.goodspb.piji.coding.ContextFiles;
 import com.goodspb.piji.coding.FileArguments;
 import com.goodspb.piji.coding.SessionOptions;
 import com.goodspb.piji.coding.Settings;
+import com.goodspb.piji.coding.extension.PijiExtension;
 import com.goodspb.piji.coding.resources.Prompt;
 import com.goodspb.piji.coding.resources.Prompts;
 import com.goodspb.piji.coding.resources.Skill;
@@ -96,10 +97,12 @@ final class Cli {
     }
 
     private final Environment environment;
+    private final ExtensionOutput extensionOutput;
     private volatile @Nullable AgentSession session;
 
     Cli(Environment environment) {
         this.environment = environment;
+        this.extensionOutput = new ExtensionOutput(environment.err());
     }
 
     /**
@@ -176,7 +179,8 @@ final class Cli {
                             sequence -> {
                                 terminal.writer().print(sequence);
                                 terminal.flush();
-                            }));
+                            }),
+                    extensionOutput);
             var interactive = new InteractiveMode(current, factory, terminal, options);
             return interactive.run(prompts, files.images(), args.resume());
         }
@@ -196,16 +200,35 @@ final class Cli {
         InteractiveMode.SessionFactory factory = factory(args, config);
         return new RpcMode(factory.create(sessions), factory,
                 ModelSelection.available(config.registry(), config.hasAuth()), sessionDir, environment.stdin(),
-                environment.out(), environment.err()).run();
+                environment.out(), environment.err(), extensionOutput).run();
     }
 
-    /** Creates sessions with the options of the command line and remembers the latest, for Ctrl+C. */
+    /**
+     * Creates sessions with the options of the command line and remembers the latest, for Ctrl+C. The extensions
+     * are loaded once, here; each session registers them again.
+     */
     private InteractiveMode.SessionFactory factory(CliArgs args, Config config) {
+        List<PijiExtension> extensions = extensions(args, config);
         return manager -> {
-            var created = AgentSession.create(sessionOptions(args, config, manager));
+            var created = AgentSession.create(sessionOptions(args, config, manager, extensions));
             session = created;
             return created;
         };
+    }
+
+    /** The extensions of the jars found as Pi finds extension files; a native image skips them with a warning. */
+    private List<PijiExtension> extensions(CliArgs args, Config config) {
+        List<Path> jars = ExtensionJars.find(environment.cwd(), config.agentDir(), config.settings().extensionPaths(),
+                args.extensions(), !args.noExtensions(), config.warn());
+        if (jars.isEmpty()) {
+            return List.of();
+        }
+        if (ExtensionJars.inNativeImage()) {
+            config.warn().accept(jars.size() + " extension jar(s) skipped: extensions need the JVM distribution, "
+                    + "piji-" + version() + "-jvm.zip");
+            return List.of();
+        }
+        return ExtensionJars.load(jars, config.warn());
     }
 
     /** What every command reads from {@code ~/.piji} and the project before it runs. */
@@ -230,8 +253,8 @@ final class Cli {
         return model.reasoning() ? ThinkingLevel.MEDIUM : ThinkingLevel.OFF;
     }
 
-    private SessionOptions sessionOptions(CliArgs args, Config config, SessionManager sessions)
-            throws CliArgs.UsageException, ModelSelection.SelectionException {
+    private SessionOptions sessionOptions(CliArgs args, Config config, SessionManager sessions,
+            List<PijiExtension> extensions) throws CliArgs.UsageException, ModelSelection.SelectionException {
         Settings settings = config.settings();
         SessionContext restored = sessions.buildContext();
         boolean continuing = !restored.messages().isEmpty();
@@ -259,6 +282,9 @@ final class Cli {
                 .prompts(prompts(args, config))
                 .sessionManager(sessions)
                 .compaction(settings.compaction())
+                .extensions(extensions)
+                .extensionErrors(extensionOutput::error)
+                .notifications(extensionOutput::notify)
                 .build();
     }
 

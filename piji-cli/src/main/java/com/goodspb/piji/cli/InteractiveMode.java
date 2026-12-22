@@ -61,9 +61,10 @@ final class InteractiveMode implements SessionCommands.Host {
      * @param defaultThinking the settings' default thinking level, applied when the model changes
      * @param sessionDir the working directory's session directory, for {@code /resume}
      * @param clipboard where {@code /copy} copies to
+     * @param extensionOutput where extensions' notifications and errors go; redirected to the editor
      */
     record Options(Theme theme, Path home, List<Model> models, @Nullable ThinkingLevel defaultThinking,
-            Path sessionDir, Clipboard clipboard) {}
+            Path sessionDir, Clipboard clipboard, ExtensionOutput extensionOutput) {}
 
     /** Creates the session for another session manager, with the options of the command line, as Pi does. */
     @FunctionalInterface
@@ -114,7 +115,9 @@ final class InteractiveMode implements SessionCommands.Host {
                 .completer((lineReader, line, candidates) -> {
                     if (line.wordIndex() == 0 && line.word().startsWith("/")) {
                         Help.names().forEach(command -> candidates.add(new Candidate(command)));
-                        Help.promptNames(this.session.prompts())
+                        Help.extensionNames(this.session.extensionCommands())
+                                .forEach(command -> candidates.add(new Candidate(command)));
+                        Help.promptNames(this.session.prompts(), this.session.extensionCommands())
                                 .forEach(command -> candidates.add(new Candidate(command)));
                         Help.skillNames(this.session.skills())
                                 .forEach(command -> candidates.add(new Candidate(command)));
@@ -141,6 +144,12 @@ final class InteractiveMode implements SessionCommands.Host {
      */
     int run(List<String> prompts, List<ImageContent> images, boolean resume) {
         printHeader();
+        options.extensionOutput().redirect(this::notice,
+                error -> reader.printAbove(options.theme().error(error.message())));
+        // Pi's getBuiltInCommandConflictDiagnostics: the built-in wins.
+        Help.shadowed(session.extensionCommands()).forEach(command -> notice("Warning: Extension command /"
+                + command.name() + " from " + command.extension() + " conflicts with a built-in command and is "
+                + "skipped"));
         subscription = subscribe(session);
         try {
             if (resume && !pickSession()) {
@@ -228,7 +237,8 @@ final class InteractiveMode implements SessionCommands.Host {
             return true;
         }
         if (text.equals("/help")) {
-            Help.lines(options.theme(), session.skills(), session.prompts()).forEach(reader::printAbove);
+            Help.lines(options.theme(), session.skills(), session.prompts(), session.extensionCommands())
+                    .forEach(reader::printAbove);
             return true;
         }
         return commands.handle(text);
@@ -236,12 +246,35 @@ final class InteractiveMode implements SessionCommands.Host {
 
     /** A typed prompt: starts a run, or steers the one in progress if Enter's binding did not already. */
     private void submit(String text) {
+        if (session.isExtensionCommand(text)) {
+            command(session, text);
+            return;
+        }
         synchronized (runLock) {
             if (running()) {
                 queue(text, true);
             } else {
                 start(List.of(text), List.of(), false);
             }
+        }
+    }
+
+    /**
+     * Runs an extension command at once, even while a run is in progress, as Pi does. When idle, a run the command
+     * starts counts as in progress and ends with the status lines, like a typed prompt's.
+     */
+    private void command(AgentSession current, String text) {
+        synchronized (runLock) {
+            if (running()) {
+                current.prompt(text);
+                return;
+            }
+            int before = current.state().messages().size();
+            run = current.prompt(text).thenRun(() -> {
+                if (current.state().messages().size() != before) {
+                    printStatus();
+                }
+            });
         }
     }
 
@@ -316,8 +349,9 @@ final class InteractiveMode implements SessionCommands.Host {
         };
     }
 
+    /** Whether a prompt is in progress, or a run an extension started, say from an event handler. */
     private boolean running() {
-        return !run.isDone();
+        return !run.isDone() || session.state().isStreaming();
     }
 
     private int exit() {
@@ -389,7 +423,7 @@ final class InteractiveMode implements SessionCommands.Host {
                 session.followUp(text);
             }
             notice((steer ? "Steering: " : "Follow-up: ") + text);
-        } catch (UncheckedIOException e) {
+        } catch (UncheckedIOException | IllegalArgumentException e) {
             notice("Error: " + e.getMessage());
         }
     }

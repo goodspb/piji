@@ -361,7 +361,8 @@ class CliTest {
     @Test
     void settingsDefaultModelIsUsedOnlyWhenItsProviderHasAKey() throws Exception {
         ModelRegistry registry = ModelRegistry.builtIn();
-        var settings = new Settings("deepseek", "deepseek-flash", null, null, null, null, CompactionSettings.DEFAULT);
+        var settings = new Settings("deepseek", "deepseek-flash", null, null, null, null, CompactionSettings.DEFAULT,
+                List.of());
 
         assertThat(ModelSelection.select(registry, null, null, settings, p -> true).id())
                 .isEqualTo("deepseek-flash");
@@ -503,6 +504,30 @@ class CliTest {
                 .doesNotContain("Review the code");
         assertThat(err()).contains("Warning: Prompt " + home.resolve(".piji/prompts/broken.md")
                 + ": expected ',' or ']', but got <stream end> at line 1");
+    }
+
+    @Test
+    @Timeout(60)
+    void extensionJarsLoadFromTheProjectAndMinusEUnlessDiscoveryIsOff() throws Exception {
+        TestJars.greeter(home, cwd.resolve(".piji/extensions/greeter.jar"));
+        Path explicit = Files.copy(cwd.resolve(".piji/extensions/greeter.jar"), home.resolve("greeter.jar"));
+        writeFile(home.resolve(".piji/settings.json"), "{\"extensions\": [\"missing.jar\"]}");
+        enqueue(FauxProvider.text("model answer"));
+
+        assertThat(run("-p", "--model", "faux/faux-1", "/hello there")).isZero();
+        String first = err();
+        err.reset();
+        assertThat(run("-p", "-ne", "--model", "faux/faux-1", "/hello there")).isZero();
+        String second = err();
+        err.reset();
+        assertThat(run("-p", "-ne", "-e", explicit.toString(), "--model", "faux/faux-1", "/hello again")).isZero();
+
+        assertThat(first).contains("hello there")
+                .contains("Warning: Extension path not found: " + home.resolve(".piji/missing.jar"));
+        assertThat(second).doesNotContain("hello").doesNotContain("missing.jar");
+        assertThat(lastUserText(0)).isEqualTo("/hello there");
+        assertThat(requests).hasSize(1);
+        assertThat(err()).contains("hello again");
     }
 
     private String lastUserText(int request) {

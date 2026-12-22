@@ -13,7 +13,8 @@ behavior, check how Pi does it there.
 4. **Null contract:** every package has JSpecify `@NullMarked` in `package-info.java`; nullable spots are
    marked `@Nullable` explicitly.
 5. **No reflection.** The only exception is Jackson (de)serializing records, which is covered by GraalVM
-   reachability metadata. Registries are explicit lists, never classpath scanning.
+   reachability metadata. Registries are explicit lists, never classpath scanning. The one other exception is
+   `ServiceLoader` over extension jars the user installed (JVM distribution only).
 6. **Every public API has Javadoc.** The build enforces it (`-Xdoclint:all/protected` with `-Werror`).
    Types in `internal` packages are not exported (JPMS `module-info.java`).
 7. **Run `./gradlew check` before finishing any task.** After changing `piji-ai` or `piji-cli`, also run

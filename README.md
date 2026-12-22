@@ -80,6 +80,13 @@ messages, as Pi does; `/compact` does it on demand. Tune it in `~/.piji/settings
 {"compaction": {"enabled": true, "reserveTokens": 16384, "keepRecentTokens": 20000}}
 ```
 
+Extensions are Java jars that add tools, commands and event handlers (see [Libraries](#libraries)). The JVM
+build loads every jar in `.piji/extensions/` and `~/.piji/extensions/`, the jars or directories listed in the
+`extensions` setting, and those given with `-e <path>`; `--no-extensions` keeps only the `-e` ones. Extension
+commands show in `/help`. The native binary cannot load jars, so use `piji-<version>-jvm.zip` for extensions.
+An extension runs with your permissions, and a project's `.piji/extensions/` is loaded too, so only run piji
+in repositories you trust.
+
 `--mode rpc` keeps piji running and takes JSON commands on stdin (`prompt`, `steer`, `abort`, `set_model`,
 `compact`, `bash`, ...), writing responses and events to stdout, one per line. Editors and programs in other
 languages use it to drive piji; see [docs/rpc.md](docs/rpc.md).
@@ -110,7 +117,14 @@ var session = AgentSession.create(SessionOptions.builder(model).extensions(List.
 ```
 
 `ExtensionApi` also has `registerTool`, `registerCommand`, `on(eventType, handler)` and `onToolResult`.
-[`examples/extension`](examples/extension) uses each of them in a todo-list extension.
+[`examples/extension`](examples/extension) uses each of them in a todo-list extension. To load an extension in the
+CLI, list its class in `META-INF/services/com.goodspb.piji.coding.extension.PijiExtension` and put the jar in
+`~/.piji/extensions/`; the jar needs only its own classes:
+
+```sh
+./gradlew :examples:extension:jar
+mkdir -p ~/.piji/extensions && cp examples/extension/build/libs/extension-*.jar ~/.piji/extensions/
+```
 
 ## Build from source
 

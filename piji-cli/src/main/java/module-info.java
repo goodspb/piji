@@ -5,4 +5,7 @@ module com.goodspb.piji.cli {
     requires org.jline.reader;
     requires org.jline.terminal;
     requires static org.jspecify;
+
+    // Extension jars declare their extensions as services (JVM distribution only).
+    uses com.goodspb.piji.coding.extension.PijiExtension;
 }

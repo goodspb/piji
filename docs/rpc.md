@@ -47,7 +47,9 @@ While a run or a compaction is active, the prompt must say how to queue the mess
 `"streamingBehavior": "steer"` or `"followUp"`. The disposition is then `"queued"`. Without it the command
 fails with `Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.`
 
-Prompts starting with `/` expand skills (`/skill:name`) and prompts (`/name`) as in interactive mode.
+Prompts starting with `/` expand skills (`/skill:name`) and prompts (`/name`) as in interactive mode. An
+extension's command (`/name args`) runs instead of starting a run, even while one is active; the response comes
+when the command returns, with the disposition `"handled"`. `steer` and `follow_up` refuse extension commands.
 
 ### steer, follow_up
 
@@ -108,6 +110,16 @@ and follow-up messages.
 ```
 
 Data: `{"messages": [...]}`, the messages of the current context in the session file format.
+
+### get_commands
+
+```json
+{"type": "get_commands"}
+```
+
+Data: `{"commands": [{"name": "todos", "description": "Show the todo list", "source": "extension"}, ...]}`,
+the commands a prompt can run: extension commands, then prompts (`"source": "prompt"`), then skills
+(`"source": "skill"`, named `skill:<name>`). Names have no leading slash.
 
 ### set_model
 
@@ -197,17 +209,28 @@ Between responses, piji writes the agent's events in the `--mode json` format: `
 `bash_execution_update`. Field names are
 camelCase and timestamps are milliseconds.
 
+Extensions add two more:
+
+```json
+{"type": "extension_ui_request", "id": "<uuid>", "method": "notify", "message": "3 open todos", "notifyType": "info"}
+{"type": "extension_error", "extension": "todo", "event": "command /todos", "error": "<message>"}
+```
+
+`notify` needs no answer. `event` says where the extension failed: `register`, `tool_call`, `tool_result`,
+`event <EventType>` or `command /<name>`.
+
 ## Differences from Pi
 
 piji implements a subset of Pi's commands. These are not supported yet and answer `Unknown command`:
 `clear_queue`, `cycle_model`, `get_available_models`, `cycle_thinking_level`,
 `get_available_thinking_levels`, `set_steering_mode`, `set_follow_up_mode`, `set_auto_compaction`,
 `set_auto_retry`, `abort_retry`, `get_session_stats`, `export_html`, `switch_session`, `fork`, `clone`,
-`get_fork_messages`, `get_entries`, `get_tree`, `get_last_assistant_text`, `set_session_name` and
-`get_commands`.
+`get_fork_messages`, `get_entries`, `get_tree`, `get_last_assistant_text` and `set_session_name`.
 
 Other differences:
 
 - `get_state` has no `steeringMode`, `followUpMode`, `sessionName` or `autoCompactionEnabled`.
 - `steer` and `follow_up` take no images.
-- There are no extension UI requests, so the `handled` disposition never occurs.
+- The only extension UI request is `notify`; extensions cannot ask for input, so no request needs an
+  `extension_ui_response`. `get_commands` entries have no `sourceInfo`.
+- `extension_error` names the extension, not its file path (`extension` instead of `extensionPath`).

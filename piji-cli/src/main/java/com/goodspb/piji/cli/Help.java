@@ -1,5 +1,6 @@
 package com.goodspb.piji.cli;
 
+import com.goodspb.piji.coding.extension.ExtensionCommand;
 import com.goodspb.piji.coding.resources.Prompt;
 import com.goodspb.piji.coding.resources.Skill;
 import com.goodspb.piji.coding.resources.SkillInvocation;
@@ -76,19 +77,50 @@ final class Help {
     }
 
     /**
-     * Returns the prompt commands, for Tab completion; those that a built-in command shadows are left out.
+     * Returns the prompt commands, for Tab completion; those that a built-in or extension command shadows are
+     * left out.
      *
      * @param prompts the session's prompts
+     * @param commands the session's extension commands
      * @return {@code /name} for each prompt
      */
-    static List<String> promptNames(List<Prompt> prompts) {
-        return visible(prompts).stream().map(prompt -> "/" + prompt.name()).toList();
+    static List<String> promptNames(List<Prompt> prompts, List<ExtensionCommand> commands) {
+        return visible(prompts, commands).stream().map(prompt -> "/" + prompt.name()).toList();
     }
 
-    /** The prompts a built-in command does not shadow: typing {@code /model} always runs the command. */
-    private static List<Prompt> visible(List<Prompt> prompts) {
+    /**
+     * Returns the extension commands, for Tab completion; those that a built-in command shadows are left out, as
+     * Pi leaves them out of its autocomplete.
+     *
+     * @param commands the session's extension commands
+     * @return {@code /name} for each command
+     */
+    static List<String> extensionNames(List<ExtensionCommand> commands) {
+        return usable(commands).stream().map(command -> "/" + command.name()).toList();
+    }
+
+    /**
+     * Returns the extension commands that a built-in command shadows, for the warning shown at startup.
+     *
+     * @param commands the session's extension commands
+     * @return those whose {@code /name} is a built-in command
+     */
+    static List<ExtensionCommand> shadowed(List<ExtensionCommand> commands) {
         List<String> builtIn = names();
-        return prompts.stream().filter(prompt -> !builtIn.contains("/" + prompt.name())).toList();
+        return commands.stream().filter(command -> builtIn.contains("/" + command.name())).toList();
+    }
+
+    /** The extension commands no built-in shadows: typing {@code /model} always runs the built-in. */
+    private static List<ExtensionCommand> usable(List<ExtensionCommand> commands) {
+        List<ExtensionCommand> shadowed = shadowed(commands);
+        return commands.stream().filter(command -> !shadowed.contains(command)).toList();
+    }
+
+    /** The prompts no command shadows: built-in and extension commands run before a prompt is expanded. */
+    private static List<Prompt> visible(List<Prompt> prompts, List<ExtensionCommand> commands) {
+        List<String> taken = new ArrayList<>(names());
+        extensionNames(commands).forEach(taken::add);
+        return prompts.stream().filter(prompt -> !taken.contains("/" + prompt.name())).toList();
     }
 
     /**
@@ -97,16 +129,26 @@ final class Help {
      * @param theme the styles
      * @param skills the session's skills, listed as {@code /skill:name} commands with their descriptions
      * @param prompts the session's prompts, listed as {@code /name} commands with their argument hints
+     * @param commands the session's extension commands, listed with their descriptions
      * @return the lines
      */
-    static List<String> lines(Theme theme, List<Skill> skills, List<Prompt> prompts) {
+    static List<String> lines(Theme theme, List<Skill> skills, List<Prompt> prompts,
+            List<ExtensionCommand> commands) {
         var lines = new ArrayList<String>();
         lines.add(theme.bold("Commands"));
         for (Command command : COMMANDS) {
             String usage = command.argument().isEmpty() ? command.name() : command.name() + " " + command.argument();
             lines.add("  " + theme.accent(pad(usage, 24)) + theme.muted(command.description()));
         }
-        List<Prompt> shown = visible(prompts);
+        List<ExtensionCommand> extensions = usable(commands);
+        if (!extensions.isEmpty()) {
+            lines.add("");
+            lines.add(theme.bold("Extensions"));
+            for (ExtensionCommand command : extensions) {
+                lines.add("  " + theme.accent(pad("/" + command.name(), 24)) + theme.muted(command.description()));
+            }
+        }
+        List<Prompt> shown = visible(prompts, commands);
         if (!shown.isEmpty()) {
             lines.add("");
             lines.add(theme.bold("Prompts"));

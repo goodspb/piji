@@ -289,6 +289,16 @@ public final class Extensions {
     }
 
     /**
+     * Returns whether a command has the name.
+     *
+     * @param name the name, without the slash
+     * @return whether an extension registered it
+     */
+    public boolean hasCommand(String name) {
+        return commands.containsKey(name);
+    }
+
+    /**
      * Runs a command on the calling thread; a command that throws is reported.
      *
      * @param name the name, without the slash

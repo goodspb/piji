@@ -129,6 +129,29 @@ class SettingsTest {
     }
 
     @Test
+    void extensionPathsComeFromBothFilesRelativeToTheirDirectories() throws Exception {
+        Files.writeString(agentDir.resolve("settings.json"), """
+                {"extensions": ["ext/a.jar", "/opt/b.jar", 3]}""");
+        Files.createDirectories(cwd.resolve(".piji"));
+        Files.writeString(cwd.resolve(".piji/settings.json"), """
+                {"extensions": ["../tools/c.jar", {"command": ["python3", "d.py"]}]}""");
+
+        Settings settings = Settings.load(cwd, agentDir, warnings::add);
+
+        assertThat(settings.extensionPaths()).containsExactly(
+                agentDir.resolve("ext/a.jar"), Path.of("/opt/b.jar"), cwd.resolve("tools/c.jar"));
+        assertThat(warnings).containsExactly(
+                "Ignoring an extensions entry: expected a path", "Ignoring an extensions entry: expected a path");
+
+        warnings.clear();
+        Files.writeString(agentDir.resolve("settings.json"), """
+                {"extensions": "a.jar"}""");
+        assertThat(Settings.load(cwd, agentDir, warnings::add).extensionPaths()).containsExactly(
+                cwd.resolve(".piji").resolve("../tools/c.jar").normalize());
+        assertThat(warnings).first().isEqualTo("Ignoring setting extensions: expected a list");
+    }
+
+    @Test
     void missingFilesMeanNoSettings() {
         assertThat(Settings.load(cwd, agentDir, warnings::add)).isEqualTo(Settings.EMPTY);
         assertThat(warnings).isEmpty();

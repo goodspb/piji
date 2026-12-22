@@ -66,4 +66,12 @@ printf -- '---\nargument-hint: "[focus]"\n---\nReview. Focus: ${1:-bugs}, then $
 expanded=$(run -p --model faux/echo '/review "error handling" tests' 2>/dev/null)
 [ "$expanded" = "Review. Focus: error handling, then tests." ] || fail "/review printed '$expanded'"
 
+# Extensions: a native image cannot load jars, so it skips them with a warning and still runs.
+mkdir -p .piji/extensions
+printf 'not really a jar' >.piji/extensions/demo.jar
+skipped=$(run -p --model faux/echo "ext" 2>&1 >/dev/null)
+echo "$skipped" | grep -q "1 extension jar(s) skipped: extensions need the JVM distribution" ||
+    fail "no warning for the skipped extension jar: '$skipped'"
+rm -r .piji/extensions
+
 echo "native smoke test passed: $version"

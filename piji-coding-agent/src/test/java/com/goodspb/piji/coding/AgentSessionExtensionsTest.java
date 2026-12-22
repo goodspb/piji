@@ -21,6 +21,8 @@ import com.goodspb.piji.coding.extension.ExtensionCommand;
 import com.goodspb.piji.coding.extension.ExtensionError;
 import com.goodspb.piji.coding.extension.PijiExtension;
 import com.goodspb.piji.coding.extension.ToolCallDecision;
+import com.goodspb.piji.coding.resources.Prompt;
+import com.goodspb.piji.coding.resources.ResourceSource;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -243,6 +245,38 @@ class AgentSessionExtensionsTest {
         assertThat(missing).isFalse();
         assertThat(errors).extracting(ExtensionError::message)
                 .containsExactly("Extension cmds failed in command /fail: nope");
+    }
+
+    @Test
+    void aPromptRunsAnExtensionCommandBeforeAPromptTemplate() {
+        var runs = new CopyOnWriteArrayList<String>();
+        var session = AgentSession.create(SessionOptions.builder(FauxProvider.SCRIPTED)
+                .ai(PijiAi.builder().provider(faux).build())
+                .cwd(dir)
+                .prompts(List.of(new Prompt("review", "A template", null, "Review it", dir.resolve("review.md"),
+                        ResourceSource.USER)))
+                .extensions(List.of(named("cmds", api -> api.registerCommand("review", "Review",
+                        (args, ctx) -> runs.add("[" + args + "]"))))).build());
+
+        session.prompt("/review  the diff ").join();
+        session.prompt("/review").join();
+
+        assertThat(runs).containsExactly("[the diff]", "[]");
+        assertThat(requests).isEmpty();
+        assertThat(session.isExtensionCommand("/review now")).isTrue();
+        assertThat(session.isExtensionCommand("/reviews")).isFalse();
+        assertThat(session.isExtensionCommand("review")).isFalse();
+    }
+
+    @Test
+    void anExtensionCommandCannotBeQueued() {
+        var session = session(named("cmds", api -> api.registerCommand("todos", "List", (args, ctx) -> { })));
+
+        assertThatThrownBy(() -> session.steer("/todos"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Extension command /todos cannot be queued. Use prompt() or run the command when the "
+                        + "agent is idle.");
+        assertThatThrownBy(() -> session.followUp("/todos all")).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

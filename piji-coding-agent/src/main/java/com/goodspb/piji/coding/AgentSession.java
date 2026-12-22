@@ -174,16 +174,23 @@ public final class AgentSession {
     }
 
     /**
-     * Starts a run with a user message holding text and images. Commands are expanded first, as Pi does: a
-     * {@code /skill:name [request]} command as described on {@link SkillInvocation#expand}, then a
-     * {@code /name [args]} prompt as described on {@link Prompts#expand}.
+     * Starts a run with a user message holding text and images. An extension's {@code /name [args]} command
+     * runs instead, on the calling thread and even while a run is active, as Pi's {@code prompt}; the images
+     * are then ignored. Other commands are expanded first: a {@code /skill:name [request]} command as described
+     * on {@link SkillInvocation#expand}, then a {@code /name [args]} prompt as described on
+     * {@link Prompts#expand}.
      *
      * @param text the message text
      * @param images images to attach after the text
-     * @return completes when the run ends; failed if a run is already active, or if a skill command's file
-     *     cannot be read
+     * @return completes when the run ends; after an extension command, when the run the command started ends, or
+     *     at once if it started none; failed if a run is already active, or if a skill command's file cannot be
+     *     read
      */
     public CompletableFuture<Void> prompt(String text, List<ImageContent> images) {
+        Optional<String[]> command = extensionCommand(text);
+        if (command.isPresent()) {
+            return runCommand(command.get()[0], command.get()[1]);
+        }
         String expanded;
         try {
             expanded = expand(text);
@@ -246,8 +253,10 @@ public final class AgentSession {
      *
      * @param text the message text
      * @throws UncheckedIOException if a skill command's file cannot be read
+     * @throws IllegalArgumentException if the text is an extension command, which cannot be queued
      */
     public void steer(String text) {
+        rejectExtensionCommand(text);
         agent.steer(expand(text));
     }
 
@@ -257,9 +266,56 @@ public final class AgentSession {
      *
      * @param text the message text
      * @throws UncheckedIOException if a skill command's file cannot be read
+     * @throws IllegalArgumentException if the text is an extension command, which cannot be queued
      */
     public void followUp(String text) {
+        rejectExtensionCommand(text);
         agent.followUp(expand(text));
+    }
+
+    /**
+     * Returns whether the text runs an extension's command: {@code /name}, optionally followed by whitespace
+     * and arguments, where an extension registered {@code name}.
+     *
+     * @param text the typed text
+     * @return whether {@link #prompt(String, List)} would run an extension command
+     */
+    public boolean isExtensionCommand(String text) {
+        return extensionCommand(text).isPresent();
+    }
+
+    /** The command's name and arguments, if the text runs an extension's command. */
+    private Optional<String[]> extensionCommand(String text) {
+        if (!text.startsWith("/")) {
+            return Optional.empty();
+        }
+        String[] parts = text.substring(1).split("\\s", 2);
+        if (!extensions.hasCommand(parts[0])) {
+            return Optional.empty();
+        }
+        return Optional.of(new String[] {parts[0], parts.length > 1 ? parts[1] : ""});
+    }
+
+    /** Runs an extension command; the result follows the operation it started, if any. */
+    private CompletableFuture<Void> runCommand(String name, String args) {
+        CompletableFuture<?> before = currentOperation();
+        runExtensionCommand(name, args);
+        CompletableFuture<?> after = currentOperation();
+        if (after == null || after == before) {
+            return CompletableFuture.completedFuture(null);
+        }
+        return after.handle((ignored, error) -> null);
+    }
+
+    private synchronized @Nullable CompletableFuture<?> currentOperation() {
+        return operation;
+    }
+
+    private void rejectExtensionCommand(String text) {
+        extensionCommand(text).ifPresent(command -> {
+            throw new IllegalArgumentException("Extension command /" + command[0]
+                    + " cannot be queued. Use prompt() or run the command when the agent is idle.");
+        });
     }
 
     /**

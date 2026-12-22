@@ -54,16 +54,25 @@ class RpcModeTest {
     void setUp() throws Exception {
         commands = new PipedOutputStream();
         var stdin = new PipedInputStream(commands, 1 << 16);
+        var extensionOutput = new ExtensionOutput(new PrintStream(err, true, StandardCharsets.UTF_8));
         InteractiveMode.SessionFactory factory = manager -> AgentSession.create(
                 SessionOptions.builder(FauxProvider.SCRIPTED)
                         .ai(PijiAi.builder().provider(faux).build())
                         .cwd(cwd)
                         .sessionManager(manager)
+                        .extensions(List.of(api -> {
+                            api.registerCommand("hello", "Say hello", (args, ctx) -> ctx.notify("hello " + args));
+                            api.registerCommand("boom", "Fail", (args, ctx) -> {
+                                throw new IllegalStateException("broken");
+                            });
+                        }))
+                        .extensionErrors(extensionOutput::error)
+                        .notifications(extensionOutput::notify)
                         .build());
         var mode = new RpcMode(factory.create(SessionManager.inMemory(cwd)), factory,
                 List.of(FauxProvider.SCRIPTED, FauxProvider.ECHO), cwd.resolve("sessions"), stdin,
                 new PrintStream(new LineSink(), true, StandardCharsets.UTF_8),
-                new PrintStream(err, true, StandardCharsets.UTF_8));
+                new PrintStream(err, true, StandardCharsets.UTF_8), extensionOutput);
         exit = CompletableFuture.supplyAsync(mode::run, runnable -> Thread.ofVirtual().start(runnable));
     }
 
@@ -317,5 +326,29 @@ class RpcModeTest {
                 .isEqualTo("{\"output\":\"begun\\n\",\"cancelled\":true,\"truncated\":false}");
         assertThat(recorded.path("role").asString()).isEqualTo("bashExecution");
         assertThat(recorded.path("excludeFromContext").asBoolean()).isTrue();
+    }
+
+    @Test
+    void extensionCommandsAreListedAndRunFromPrompts() throws Exception {
+        send("{\"id\":\"c\",\"type\":\"get_commands\"}");
+        JsonNode listed = response("get_commands");
+        send("{\"id\":\"h\",\"type\":\"prompt\",\"message\":\"/hello world\"}");
+        JsonNode notice = event("extension_ui_request");
+        JsonNode handled = response("prompt");
+        send("{\"type\":\"prompt\",\"message\":\"/boom\"}");
+        JsonNode failure = event("extension_error");
+
+        assertThat(listed.at("/data/commands").toString()).isEqualTo("[{\"name\":\"hello\",\"description\":"
+                + "\"Say hello\",\"source\":\"extension\"},{\"name\":\"boom\",\"description\":\"Fail\","
+                + "\"source\":\"extension\"}]");
+        assertThat(notice.path("method").asString()).isEqualTo("notify");
+        assertThat(notice.path("message").asString()).isEqualTo("hello world");
+        assertThat(notice.path("notifyType").asString()).isEqualTo("info");
+        assertThat(notice.path("id").asString()).isNotEmpty();
+        assertThat(handled.path("id").asString()).isEqualTo("h");
+        assertThat(handled.at("/data/disposition").asString()).isEqualTo("handled");
+        assertThat(failure.path("event").asString()).isEqualTo("command /boom");
+        assertThat(failure.path("error").asString()).isEqualTo("broken");
+        assertThat(requests).isEmpty();
     }
 }

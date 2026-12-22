@@ -474,6 +474,34 @@ class InteractiveModeTest {
                 .isEqualTo("Review the staged changes. Focus: security.");
     }
 
+    @Test
+    @Timeout(60)
+    void extensionCommandsAreListedRunAndMayStartARun() throws Exception {
+        Path jar = TestJars.greeter(home, home.resolve("greeter.jar"));
+        Path prompts = cwd.resolve(".piji/prompts");
+        Files.createDirectories(prompts);
+        Files.writeString(prompts.resolve("hello.md"), "A prompt shadowed by the extension's /hello.\n");
+        CompletableFuture<Integer> code = start("--model", "faux/faux-1", "-e", jar.toString());
+        await(() -> output().contains("Esc abort"));
+        keyboard.type("/help\n");
+        await(() -> output().contains("Show commands and keyboard shortcuts"));
+        keyboard.type("/hello world\n");
+        await(() -> output().contains("hello world"));
+        reply("Forty-two.");
+        keyboard.type("/ask the answer\n");
+        await(() -> statusCount() == 1);
+        keyboard.type("/quit\n");
+
+        assertThat(code.get()).isZero();
+        String output = output();
+        assertThat(output).contains("Warning: Extension command /new from greeter conflicts with a built-in "
+                + "command and is skipped");
+        assertThat(output).containsPattern("Extensions\n  /hello +Say hello\n  /ask +Ask the model\n")
+                .doesNotContain("Shadowed by the built-in").doesNotContain("A prompt shadowed");
+        assertThat(output).contains("Forty-two.");
+        assertThat(userText(requests.getFirst().messages().getLast())).isEqualTo("the answer");
+    }
+
     /** Keys typed by the test; reads block until there are some, and {@link #close()} ends the input. */
     private static final class Keyboard extends InputStream {
 

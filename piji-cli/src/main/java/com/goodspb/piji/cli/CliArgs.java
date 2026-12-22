@@ -28,6 +28,8 @@ import picocli.CommandLine.ParseResult;
  * @param noSkills whether to skip the default skill directories
  * @param prompts prompt files or directories given with {@code --prompt}, loaded even with {@code --no-prompts}
  * @param noPrompts whether to skip the default prompt directories
+ * @param extensions extension jars or directories given with {@code -e}, loaded even with {@code --no-extensions}
+ * @param noExtensions whether to skip the default extension directories and the {@code extensions} setting
  * @param continueSession whether to continue the most recent session of the working directory
  * @param resume whether to pick a session to resume when interactive mode starts
  * @param session a session file path, or a session id or id prefix, to open; or {@code null}
@@ -53,6 +55,8 @@ record CliArgs(
         boolean noSkills,
         List<String> prompts,
         boolean noPrompts,
+        List<String> extensions,
+        boolean noExtensions,
         boolean continueSession,
         boolean resume,
         @Nullable String session,
@@ -77,6 +81,7 @@ record CliArgs(
         tools = tools == null ? null : List.copyOf(tools);
         skills = List.copyOf(skills);
         prompts = List.copyOf(prompts);
+        extensions = List.copyOf(extensions);
         fileArgs = List.copyOf(fileArgs);
         messages = List.copyOf(messages);
     }
@@ -115,6 +120,10 @@ record CliArgs(
         spec.addOption(repeatable("--prompt", "<path>",
                 "Load a prompt file or directory (can be used multiple times)"));
         spec.addOption(flag("Disable prompts discovery and loading", "-np", "--no-prompts"));
+        spec.addOption(repeatable(new String[] {"-e", "--extension"}, "<path>",
+                "Load an extension jar or directory (can be used multiple times)"));
+        spec.addOption(flag("Disable extension discovery (explicit -e paths still work)", "-ne",
+                "--no-extensions"));
         spec.addOption(flag("Continue the most recent session for the current directory", "-c", "--continue"));
         spec.addOption(flag("Pick a session to resume", "-r", "--resume"));
         spec.addOption(option("--session", "<path|id>", "Use a specific session file, or a session id or prefix"));
@@ -174,6 +183,8 @@ record CliArgs(
                 result.hasMatchedOption("--no-skills"),
                 result.matchedOptionValue("--prompt", List.<String>of()),
                 result.hasMatchedOption("--no-prompts"),
+                result.matchedOptionValue("--extension", List.<String>of()),
+                result.hasMatchedOption("--no-extensions"),
                 result.hasMatchedOption("--continue"),
                 result.hasMatchedOption("--resume"),
                 result.matchedOptionValue("--session", null),
@@ -199,7 +210,11 @@ record CliArgs(
     }
 
     private static OptionSpec repeatable(String name, String label, String description) {
-        return OptionSpec.builder(name).paramLabel(label).arity("1").type(List.class).auxiliaryTypes(String.class)
+        return repeatable(new String[] {name}, label, description);
+    }
+
+    private static OptionSpec repeatable(String[] names, String label, String description) {
+        return OptionSpec.builder(names).paramLabel(label).arity("1").type(List.class).auxiliaryTypes(String.class)
                 .description(description).build();
     }
 

@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -54,6 +55,7 @@ final class RpcMode {
     private final InputStream in;
     private final PrintStream out;
     private final PrintStream err;
+    private final ExtensionOutput extensionOutput;
 
     /** Commands still answering after the reading thread moved on. */
     private final List<CompletableFuture<?>> pending = new CopyOnWriteArrayList<>();
@@ -73,9 +75,10 @@ final class RpcMode {
      * @param in the commands
      * @param out the responses and events
      * @param err diagnostics
+     * @param extensionOutput where extensions' notifications and errors go; redirected to events
      */
     RpcMode(AgentSession session, InteractiveMode.SessionFactory factory, List<Model> models, Path sessionDir,
-            InputStream in, PrintStream out, PrintStream err) {
+            InputStream in, PrintStream out, PrintStream err, ExtensionOutput extensionOutput) {
         this.session = session;
         this.factory = factory;
         this.models = List.copyOf(models);
@@ -83,6 +86,7 @@ final class RpcMode {
         this.in = in;
         this.out = out;
         this.err = err;
+        this.extensionOutput = extensionOutput;
     }
 
     /**
@@ -91,6 +95,15 @@ final class RpcMode {
      * @return the exit code
      */
     int run() {
+        // Pi's RPC extension UI: notify is a fire-and-forget request, and failures are extension_error events.
+        extensionOutput.redirect(
+                message -> writeEvent(NODES.objectNode().put("type", "extension_ui_request")
+                        .put("id", UUID.randomUUID().toString()).put("method", "notify").put("message", message)
+                        .put("notifyType", "info")),
+                error -> writeEvent(NODES.objectNode().put("type", "extension_error")
+                        .put("extension", error.extension()).put("event", error.where())
+                        .put("error", error.error().getMessage() == null ? error.error().toString()
+                                : error.error().getMessage())));
         bind(session);
         var reader = new JsonlReader(new BufferedInputStream(in));
         try {
@@ -144,6 +157,7 @@ final class RpcMode {
             }
             case "new_session" -> newSession(command, id);
             case "get_state" -> success(id, type).set("data", state());
+            case "get_commands" -> success(id, type).set("data", NODES.objectNode().set("commands", commands()));
             case "get_messages" -> {
                 ArrayNode messages = NODES.arrayNode();
                 session.state().messages().forEach(message -> messages.add(MessageJson.encode(message)));
@@ -168,6 +182,19 @@ final class RpcMode {
 
     // ---- commands ------------------------------------------------------------------------------------
 
+    /** Pi's {@code get_commands}: the extension commands, then the prompts, then the skills. */
+    private ArrayNode commands() {
+        ArrayNode commands = NODES.arrayNode();
+        session.extensionCommands().forEach(command -> commands.add(NODES.objectNode()
+                .put("name", command.name()).put("description", command.description()).put("source", "extension")));
+        session.prompts().forEach(prompt -> commands.add(NODES.objectNode()
+                .put("name", prompt.name()).put("description", prompt.description()).put("source", "prompt")));
+        session.skills().forEach(skill -> commands.add(NODES.objectNode()
+                .put("name", "skill:" + skill.name()).put("description", skill.description())
+                .put("source", "skill")));
+        return commands;
+    }
+
     /**
      * Starts a run, or queues the message when one is active and the command says how; answers with Pi's
      * disposition once the prompt is accepted. A failure after that shows in the events.
@@ -175,6 +202,11 @@ final class RpcMode {
     private @Nullable ObjectNode prompt(JsonNode command, @Nullable String id) {
         String message = text(command, "message");
         List<ImageContent> images = images(command);
+        if (session.isExtensionCommand(message)) {
+            // As Pi, an extension command runs at once, even during a run, and answers once it returns.
+            session.prompt(message, images);
+            return disposition(id, "prompt", "handled");
+        }
         if (session.state().isStreaming() || session.isCompacting()) {
             String behavior = command.path("streamingBehavior").asString("");
             switch (behavior) {

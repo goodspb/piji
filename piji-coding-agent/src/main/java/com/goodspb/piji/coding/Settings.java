@@ -32,6 +32,9 @@ import tools.jackson.databind.node.ObjectNode;
  * @param httpProxy the proxy for HTTP and HTTPS requests when the environment sets none, or {@code null}
  * @param compaction {@code compaction.enabled}, {@code compaction.reserveTokens} and
  *     {@code compaction.keepRecentTokens}, each falling back to Pi's default
+ * @param extensionPaths the {@code extensions} entries that name a file or directory, global ones first; each
+ *     global path is resolved against the global configuration directory and each project path against the
+ *     project's {@code .piji} directory, as Pi does
  */
 public record Settings(
         @Nullable String defaultProvider,
@@ -40,10 +43,12 @@ public record Settings(
         @Nullable List<String> defaultTools,
         @Nullable String shellPath,
         @Nullable String httpProxy,
-        CompactionSettings compaction) {
+        CompactionSettings compaction,
+        List<Path> extensionPaths) {
 
     /** No settings. */
-    public static final Settings EMPTY = new Settings(null, null, null, null, null, null, CompactionSettings.DEFAULT);
+    public static final Settings EMPTY =
+            new Settings(null, null, null, null, null, null, CompactionSettings.DEFAULT, List.of());
 
     /** The tools enabled when {@code defaultTools} does not change them, as in Pi. */
     public static final List<String> DEFAULT_TOOL_NAMES = List.of("read", "bash", "edit", "write");
@@ -61,9 +66,11 @@ public record Settings(
      * @param shellPath the shell, or {@code null}
      * @param httpProxy the proxy URL, or {@code null}
      * @param compaction the compaction settings
+     * @param extensionPaths the extension files and directories
      */
     public Settings {
         defaultTools = defaultTools == null ? null : List.copyOf(defaultTools);
+        extensionPaths = List.copyOf(extensionPaths);
     }
 
     /**
@@ -78,12 +85,19 @@ public record Settings(
      */
     public static Settings load(Path cwd, Path agentDir, Consumer<String> warnings) {
         ObjectNode global = read(agentDir.resolve(FILE_NAME), warnings);
-        ObjectNode project = read(cwd.resolve(".piji").resolve(FILE_NAME), warnings);
-        return of(global, project, warnings);
+        Path projectDir = cwd.resolve(".piji");
+        ObjectNode project = read(projectDir.resolve(FILE_NAME), warnings);
+        Settings merged = of(global, project, warnings);
+        var paths = new ArrayList<Path>();
+        paths.addAll(extensionPaths(global, agentDir, warnings));
+        paths.addAll(extensionPaths(project, projectDir, warnings));
+        return new Settings(merged.defaultProvider, merged.defaultModel, merged.defaultThinkingLevel,
+                merged.defaultTools, merged.shellPath, merged.httpProxy, merged.compaction, paths);
     }
 
     /**
-     * Merges two parsed settings objects.
+     * Merges two parsed settings objects. Extension paths need the files' directories, so only
+     * {@link #load} reads them; here they are empty.
      *
      * @param global the global settings
      * @param project the project settings, which win
@@ -101,7 +115,8 @@ public record Settings(
                 tools,
                 string(merged, "shellPath", warnings),
                 string(object(global), "httpProxy", warnings),
-                compaction(merged, warnings));
+                compaction(merged, warnings),
+                List.of());
     }
 
     /**
@@ -219,6 +234,39 @@ public record Settings(
             return null;
         }
         return list;
+    }
+
+    /**
+     * The {@code extensions} entries of one file that are paths, resolved against the file's directory. Other
+     * entries are skipped with a warning.
+     */
+    private static List<Path> extensionPaths(JsonNode settings, Path baseDir, Consumer<String> warnings) {
+        JsonNode value = settings.get("extensions");
+        if (value == null || value.isNull()) {
+            return List.of();
+        }
+        if (!value.isArray()) {
+            warnings.accept("Ignoring setting extensions: expected a list");
+            return List.of();
+        }
+        var paths = new ArrayList<Path>();
+        for (JsonNode item : value) {
+            String text = item.isString() ? item.asString().trim() : "";
+            if (text.isEmpty()) {
+                warnings.accept("Ignoring an extensions entry: expected a path");
+                continue;
+            }
+            paths.add(baseDir.resolve(expandHome(text)).normalize());
+        }
+        return paths;
+    }
+
+    /** A leading {@code ~} is the user's home directory, as in Pi's path settings. */
+    private static String expandHome(String path) {
+        if (path.equals("~") || path.startsWith("~/")) {
+            return System.getProperty("user.home") + path.substring(1);
+        }
+        return path;
     }
 
     /** Pi's {@code getCompactionSettings}, without per-model overrides; a bad value warns and keeps the default. */
