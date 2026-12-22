@@ -8,6 +8,9 @@ import com.goodspb.piji.ai.PijiAi;
 import com.goodspb.piji.ai.StreamOptions;
 import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.coding.compaction.CompactionSettings;
+import com.goodspb.piji.coding.extension.ExtensionContext;
+import com.goodspb.piji.coding.extension.ExtensionError;
+import com.goodspb.piji.coding.extension.PijiExtension;
 import com.goodspb.piji.coding.resources.Prompt;
 import com.goodspb.piji.coding.resources.Prompts;
 import com.goodspb.piji.coding.resources.Skill;
@@ -16,6 +19,7 @@ import com.goodspb.piji.coding.session.SessionManager;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -31,6 +35,9 @@ import org.jspecify.annotations.Nullable;
  * @param prompts prompts that {@code /name [args]} expands, such as those found by {@link Prompts#load}
  * @param sessionManager where the conversation is kept; a session that already holds messages is continued
  * @param compaction when the context is compacted automatically, and how much of it is kept
+ * @param extensions extensions to load into the session, in order
+ * @param extensionErrors receives extensions' failures; the session goes on after each
+ * @param notifications receives what extensions show the user with {@link ExtensionContext#notify}
  */
 public record SessionOptions(
         AgentOptions agent,
@@ -40,7 +47,10 @@ public record SessionOptions(
         List<Skill> skills,
         List<Prompt> prompts,
         SessionManager sessionManager,
-        CompactionSettings compaction) {
+        CompactionSettings compaction,
+        List<PijiExtension> extensions,
+        Consumer<ExtensionError> extensionErrors,
+        Consumer<String> notifications) {
 
     /**
      * Checks the arguments.
@@ -53,6 +63,9 @@ public record SessionOptions(
      * @param prompts prompts
      * @param sessionManager the session store
      * @param compaction the compaction settings
+     * @param extensions the extensions
+     * @param extensionErrors where extension failures go
+     * @param notifications where extension notifications go
      */
     public SessionOptions {
         Objects.requireNonNull(agent, "agent");
@@ -62,6 +75,9 @@ public record SessionOptions(
         contextFiles = List.copyOf(contextFiles);
         skills = List.copyOf(skills);
         prompts = List.copyOf(prompts);
+        extensions = List.copyOf(extensions);
+        Objects.requireNonNull(extensionErrors, "extensionErrors");
+        Objects.requireNonNull(notifications, "notifications");
     }
 
     /**
@@ -85,6 +101,9 @@ public record SessionOptions(
         private List<Prompt> prompts = List.of();
         private @Nullable SessionManager sessionManager;
         private CompactionSettings compaction = CompactionSettings.DEFAULT;
+        private List<PijiExtension> extensions = List.of();
+        private Consumer<ExtensionError> extensionErrors = error -> System.err.println(error.message());
+        private Consumer<String> notifications = System.err::println;
 
         private Builder(Model model) {
             this.agent = AgentOptions.builder(model).tools(CodingTools.defaults())
@@ -237,6 +256,39 @@ public record SessionOptions(
         }
 
         /**
+         * Sets the extensions to load, in order. Default: none.
+         *
+         * @param extensions the extensions
+         * @return this builder
+         */
+        public Builder extensions(List<? extends PijiExtension> extensions) {
+            this.extensions = List.copyOf(extensions);
+            return this;
+        }
+
+        /**
+         * Sets where extension failures go. Default: a line on standard error.
+         *
+         * @param extensionErrors receives each failure
+         * @return this builder
+         */
+        public Builder extensionErrors(Consumer<ExtensionError> extensionErrors) {
+            this.extensionErrors = Objects.requireNonNull(extensionErrors, "extensionErrors");
+            return this;
+        }
+
+        /**
+         * Sets where extension notifications go. Default: standard error.
+         *
+         * @param notifications receives each message
+         * @return this builder
+         */
+        public Builder notifications(Consumer<String> notifications) {
+            this.notifications = Objects.requireNonNull(notifications, "notifications");
+            return this;
+        }
+
+        /**
          * Builds the options.
          *
          * @return the options
@@ -246,7 +298,7 @@ public record SessionOptions(
             AgentOptions built = agent.build();
             SessionManager sessions = sessionManager != null ? sessionManager : SessionManager.inMemory(built.cwd());
             return new SessionOptions(built, customPrompt, appendSystemPrompt, contextFiles, skills, prompts, sessions,
-                    compaction);
+                    compaction, extensions, extensionErrors, notifications);
         }
     }
 }

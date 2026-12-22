@@ -3,6 +3,7 @@ package com.goodspb.piji.agent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.goodspb.piji.ai.ImageContent;
 import com.goodspb.piji.ai.Message;
 import com.goodspb.piji.ai.SystemMessage;
 import com.goodspb.piji.ai.TextContent;
@@ -57,6 +58,15 @@ class AgentTypesTest {
         assertThat(ToolResult.error("bad").isError()).isTrue();
         var details = JSON.createObjectNode().put("diff", "+a");
         assertThat(ToolResult.text("ok").withDetails(details).details()).isEqualTo(details);
+    }
+
+    @Test
+    void toolResultTextJoinsTheTextBlocks() {
+        var result = new ToolResult(List.of(new TextContent("one"), new ImageContent("image/png", "AAAA"),
+                new TextContent("two")), null, false);
+
+        assertThat(result.text()).isEqualTo("one\ntwo");
+        assertThat(new ToolResult(List.of(), null, false).text()).isEmpty();
     }
 
     @Test

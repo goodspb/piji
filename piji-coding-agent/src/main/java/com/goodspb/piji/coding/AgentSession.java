@@ -24,7 +24,9 @@ import com.goodspb.piji.ai.UserContent;
 import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.coding.compaction.CompactionException;
 import com.goodspb.piji.coding.compaction.Compactor;
+import com.goodspb.piji.coding.extension.ExtensionCommand;
 import com.goodspb.piji.coding.internal.BashExecutor;
+import com.goodspb.piji.coding.internal.Extensions;
 import com.goodspb.piji.coding.resources.Prompt;
 import com.goodspb.piji.coding.resources.Prompts;
 import com.goodspb.piji.coding.resources.Skill;
@@ -79,6 +81,7 @@ public final class AgentSession {
     private final SessionCompactor compactor;
     private final List<Prompt> prompts;
     private final Path cwd;
+    private final Extensions extensions;
     private final Set<CancellationToken> bashRuns = ConcurrentHashMap.newKeySet();
     /** Bash executions that ended during an operation, recorded when it ends. Guarded by {@code this}. */
     private final List<CodingMessage.BashExecution> pendingBash = new ArrayList<>();
@@ -88,7 +91,8 @@ public final class AgentSession {
     private boolean abortRequested;
     private volatile @Nullable AssistantMessage lastAssistant;
 
-    private AgentSession(AgentOptions agentOptions, SystemPrompt prompt, SessionOptions options) {
+    private AgentSession(AgentOptions agentOptions, SystemPrompt prompt, SessionOptions options,
+            Extensions extensions) {
         PrepareNextTurn next = agentOptions.prepareNextTurn();
         AgentOptions withCompaction = agentOptions.toBuilder().prepareNextTurn(turn -> prepareNextTurn(turn, next))
                 .build();
@@ -97,24 +101,31 @@ public final class AgentSession {
         this.sessions = options.sessionManager();
         this.prompts = options.prompts();
         this.cwd = agentOptions.cwd();
+        this.extensions = extensions;
         this.compactor = new SessionCompactor(agent, withCompaction, sessions, options.compaction());
     }
 
     /**
-     * Creates an idle session.
+     * Creates an idle session. The options' extensions are registered first, in order, so their tools are part
+     * of the system prompt.
      *
      * @param options how the session runs
      * @return the session
      */
     public static AgentSession create(SessionOptions options) {
-        var agentOptions = options.agent().toBuilder().systemPrompt(null).build();
+        AgentOptions given = options.agent();
+        var extensions = Extensions.load(options.extensions(), given.tools(), options.extensionErrors());
+        var agentOptions = given.toBuilder().systemPrompt(null).tools(extensions.tools())
+                .beforeToolCall(extensions.beforeToolCall(given.beforeToolCall()))
+                .afterToolCall(extensions.afterToolCall(given.afterToolCall()))
+                .build();
         var prompt = SystemPrompt.of(agentOptions.cwd())
                 .withTools(agentOptions.tools())
                 .withCustomPrompt(options.customPrompt())
                 .withAppendSystemPrompt(options.appendSystemPrompt())
                 .withContextFiles(options.contextFiles())
                 .withSkills(options.skills());
-        var session = new AgentSession(agentOptions, prompt, options);
+        var session = new AgentSession(agentOptions, prompt, options, extensions);
         Agent agent = session.agent;
         SessionManager sessions = options.sessionManager();
         SessionContext restored = sessions.buildContext();
@@ -146,6 +157,9 @@ public final class AgentSession {
             }
         }
         agent.subscribe(session::persist);
+        extensions.bind(new SessionExtensionContext(session, agentOptions.cwd(), options.extensionErrors(),
+                options.notifications()));
+        agent.subscribe(extensions::onEvent);
         return session;
     }
 
@@ -517,6 +531,27 @@ public final class AgentSession {
                 default -> { }
             }
         }
+    }
+
+    /**
+     * Returns the slash commands the session's extensions registered.
+     *
+     * @return the commands, in registration order
+     */
+    public List<ExtensionCommand> extensionCommands() {
+        return extensions.commands();
+    }
+
+    /**
+     * Runs an extension's slash command on the calling thread; a command that throws is reported to the
+     * session's extension error handler.
+     *
+     * @param name the command's name, without the slash
+     * @param args the text after the name
+     * @return whether an extension registered the command
+     */
+    public boolean runExtensionCommand(String name, String args) {
+        return extensions.runCommand(name, args);
     }
 
     /**

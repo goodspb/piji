@@ -3,6 +3,7 @@ package com.goodspb.piji.agent;
 import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.ai.UserContent;
 import java.util.List;
+import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
 
@@ -45,6 +46,16 @@ public record ToolResult(List<UserContent> content, @Nullable JsonNode details, 
      */
     public static ToolResult error(String message) {
         return new ToolResult(List.of(new TextContent(message)), null, true);
+    }
+
+    /**
+     * Returns the text the model reads: the text blocks joined with newlines, images left out.
+     *
+     * @return the text; empty when there is none
+     */
+    public String text() {
+        return content.stream().filter(TextContent.class::isInstance).map(block -> ((TextContent) block).text())
+                .collect(Collectors.joining("\n"));
     }
 
     /**

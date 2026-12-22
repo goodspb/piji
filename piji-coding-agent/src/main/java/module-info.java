@@ -8,6 +8,7 @@ module com.goodspb.piji.coding {
 
     exports com.goodspb.piji.coding;
     exports com.goodspb.piji.coding.compaction;
+    exports com.goodspb.piji.coding.extension;
     exports com.goodspb.piji.coding.resources;
     exports com.goodspb.piji.coding.session;
     exports com.goodspb.piji.coding.tools;

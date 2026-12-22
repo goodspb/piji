@@ -97,6 +97,21 @@ piji is library-first. The CLI sits on top of three modules you can use on their
 [`examples/minimal-agent`](examples/minimal-agent) shows a hand-written agent loop on `piji-ai`. The libraries
 are not published to Maven Central yet.
 
+Extensions add tools and commands to a coding session and react to its events. An extension implements
+`PijiExtension` and is passed to `SessionOptions.Builder.extensions`:
+
+```java
+PijiExtension guard = api -> api.onToolCall((call, ctx) ->
+        call.toolName().equals("bash") && call.input().path("command").asString().contains("rm -rf")
+                ? ToolCallDecision.block("rm -rf is not allowed here")
+                : ToolCallDecision.allow());
+
+var session = AgentSession.create(SessionOptions.builder(model).extensions(List.of(guard)).build());
+```
+
+`ExtensionApi` also has `registerTool`, `registerCommand`, `on(eventType, handler)` and `onToolResult`.
+[`examples/extension`](examples/extension) uses each of them in a todo-list extension.
+
 ## Build from source
 
 You need JDK 21. The native build also needs GraalVM for JDK 21.
