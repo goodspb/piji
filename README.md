@@ -7,10 +7,13 @@ tools (`read`, `write`, `edit`, `bash`), sessions saved as a tree you can branch
 API with several providers. It is written in Java 21 with few dependencies and ships as a single native binary
 built with GraalVM.
 
-> **Status:** early. The interactive mode, sessions and the native build work; context compaction, skills, more
-> providers and extensions are still to come. Expect breaking changes.
+> **Status:** early. The interactive, print, JSON and RPC modes, sessions, context compaction, skills, prompts,
+> extensions and the native build work, with Anthropic, OpenAI, Google Gemini and OpenAI-compatible providers.
+> Expect breaking changes before 1.0.
 
 ## Install
+
+### The CLI
 
 With Homebrew (macOS arm64, Linux x64 and arm64):
 
@@ -20,6 +23,19 @@ brew install goodspb/tap/piji
 
 Or download a binary from [Releases](https://github.com/goodspb/piji/releases). Each release also has
 `piji-<version>-jvm.zip`, which runs anywhere with Java 21 or newer: unzip it and run `bin/piji`.
+
+### The libraries
+
+The [libraries](#libraries) are on Maven Central under the group `com.goodspb`. They need Java 21 or newer.
+Each module brings the ones below it, so an agent needs only `piji-agent`:
+
+```kotlin
+dependencies {
+    implementation("com.goodspb:piji-agent:0.2.0")
+}
+```
+
+Use `piji-coding-agent` for the coding tools and sessions, or `piji-ai` for the LLM API alone.
 
 ## Set up a model
 
@@ -113,8 +129,9 @@ piji is library-first. The CLI sits on top of three modules you can use on their
 | `piji-agent` | The agent loop: tool calls, steering and follow-up messages, abort, events |
 | `piji-coding-agent` | Coding tools, system prompt, context files, skills, prompts, settings, sessions and compaction |
 
-[`examples/minimal-agent`](examples/minimal-agent) shows a hand-written agent loop on `piji-ai`. The libraries
-are not published to Maven Central yet.
+See [Install](#the-libraries) for the Maven coordinates.
+
+[`examples/minimal-agent`](examples/minimal-agent) shows a hand-written agent loop on `piji-ai`.
 
 [`examples/http-agent`](examples/http-agent) serves an agent over HTTP with only `piji-agent` and the JDK's
 HTTP server. Each conversation keeps its own `Agent`, and each reply streams as server-sent events

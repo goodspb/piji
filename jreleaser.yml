@@ -1,6 +1,6 @@
 # Release configuration for JReleaser, run by .github/workflows/release.yml when a v* tag is pushed.
-# The version comes from the tag (JRELEASER_PROJECT_VERSION); the archives are built by the workflow beforehand.
-# Local check: JRELEASER_PROJECT_VERSION=0.1.0 jreleaser full-release --dry-run
+# The version comes from the tag (JRELEASER_PROJECT_VERSION); the archives and the Maven staging repository are
+# built by the workflow beforehand. See docs/releasing.md for the secrets and a local dry run.
 project:
   name: piji
   description: A coding agent for the terminal, in Java
@@ -30,6 +30,30 @@ release:
       formatted: ALWAYS
       preset: conventional-commits
       skipMergeCommits: true
+
+# Signs the Maven artifacts for Maven Central with the key in JRELEASER_GPG_* secrets. The release archives are
+# not signed; they come with checksums.
+signing:
+  pgp:
+    active: ALWAYS
+    armored: true
+    artifacts: false
+    files: false
+    checksums: false
+
+# Uploads the libraries that Gradle published to build/staging-deploy to Maven Central, which publishes them
+# once they pass its checks. Deploying runs before the GitHub release, so a rejected upload stops the release.
+deploy:
+  maven:
+    mavenCentral:
+      libraries:
+        active: ALWAYS
+        url: https://central.sonatype.com/api/v1/publisher
+        namespace: com.goodspb
+        stage: FULL
+        applyMavenCentralRules: true
+        stagingRepositories:
+          - build/staging-deploy
 
 distributions:
   # The native binary, one zip per platform; the Homebrew formula installs these.

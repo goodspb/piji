@@ -1,6 +1,8 @@
-# Publishes a release when a v* tag is pushed (e.g. v0.1.0): builds the native binary on each platform and the
-# JVM distribution, then JReleaser creates the GitHub release and updates Formula/piji.rb in goodspb/homebrew-tap.
-# Needs the HOMEBREW_TAP_TOKEN secret: a token that can push to goodspb/homebrew-tap.
+# Publishes a release when a v* tag is pushed (e.g. v0.2.0): builds the native binary on each platform and the
+# JVM distribution, stages the libraries, then JReleaser uploads them to Maven Central, creates the GitHub release
+# and updates Formula/piji.rb in goodspb/homebrew-tap.
+# Needs the HOMEBREW_TAP_TOKEN secret (a token that can push to goodspb/homebrew-tap) and the Maven Central and
+# signing secrets listed in docs/releasing.md.
 name: Release
 
 on:
@@ -78,6 +80,16 @@ jobs:
         with:
           path: build/release
           merge-multiple: true
+      - uses: graalvm/setup-graalvm@v1
+        with:
+          java-version: "21"
+          distribution: graalvm
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Stage the libraries
+        run: ./gradlew "-Pversion=${GITHUB_REF_NAME#v}" publishMavenPublicationToStagingRepository
+      - name: Check a consumer of the staged libraries
+        run: scripts/consumer-check.sh "${GITHUB_REF_NAME#v}" staging
       - name: Version from the tag
         run: echo "JRELEASER_PROJECT_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
       - uses: jreleaser/release-action@2.5.0
@@ -87,6 +99,11 @@ jobs:
         env:
           JRELEASER_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           JRELEASER_HOMEBREW_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          JRELEASER_MAVENCENTRAL_USERNAME: ${{ secrets.JRELEASER_MAVENCENTRAL_USERNAME }}
+          JRELEASER_MAVENCENTRAL_PASSWORD: ${{ secrets.JRELEASER_MAVENCENTRAL_PASSWORD }}
+          JRELEASER_GPG_PUBLIC_KEY: ${{ secrets.JRELEASER_GPG_PUBLIC_KEY }}
+          JRELEASER_GPG_SECRET_KEY: ${{ secrets.JRELEASER_GPG_SECRET_KEY }}
+          JRELEASER_GPG_PASSPHRASE: ${{ secrets.JRELEASER_GPG_PASSPHRASE }}
       - if: always()
         uses: actions/upload-artifact@v7
         with:

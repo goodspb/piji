@@ -13,6 +13,9 @@ build/
 .settings/
 bin/
 
+# JReleaser output
+out/
+
 # Python (examples)
 __pycache__/
 
