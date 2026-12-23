@@ -42,7 +42,7 @@ final class Help {
             new String[] {"Enter", "Send, or steer the run in progress"},
             new String[] {"Alt+Enter", "Queue a follow-up message"},
             new String[] {"Alt+Up", "Restore queued messages to the editor"},
-            new String[] {"Esc", "Abort the run and restore queued messages"},
+            new String[] {"Esc", "Abort the run and restore queued messages, or cancel a shell command"},
             new String[] {"Ctrl+C", "Clear the editor; twice to exit"},
             new String[] {"Ctrl+D", "Exit when the editor is empty"},
             new String[] {"Shift+Tab", "Cycle thinking level"},
@@ -51,6 +51,11 @@ final class Help {
             new String[] {"Ctrl+O", "Toggle tool output"},
             new String[] {"Ctrl+T", "Toggle thinking"},
             new String[] {"Tab", "Complete commands, prompts, skills and model names"});
+
+    /** Shell commands typed with a bang, as Pi's {@code !} and {@code !!}. */
+    private static final List<String[]> SHELL = List.of(
+            new String[] {"!command", "Run a shell command; the model sees its output"},
+            new String[] {"!!command", "Run a shell command without adding it to the context"});
 
     private Help() {}
 
@@ -139,6 +144,11 @@ final class Help {
         for (Command command : COMMANDS) {
             String usage = command.argument().isEmpty() ? command.name() : command.name() + " " + command.argument();
             lines.add("  " + theme.accent(pad(usage, 24)) + theme.muted(command.description()));
+        }
+        lines.add("");
+        lines.add(theme.bold("Shell"));
+        for (String[] shell : SHELL) {
+            lines.add("  " + theme.accent(pad(shell[0], 24)) + theme.muted(shell[1]));
         }
         List<ExtensionCommand> extensions = usable(commands);
         if (!extensions.isEmpty()) {

@@ -10,9 +10,12 @@ import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.agent.Subscription;
 import com.goodspb.piji.coding.AgentSession;
+import com.goodspb.piji.coding.BashResult;
+import com.goodspb.piji.coding.CodingMessage;
 import com.goodspb.piji.coding.compaction.CompactionException;
 import com.goodspb.piji.coding.resources.SkillInvocation;
 import com.goodspb.piji.coding.session.SessionManager;
+import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -46,6 +49,9 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>{@code /compact [instructions]} compacts the context in the background, as Pi does: Esc cancels it, and
  * messages typed meanwhile are sent once it ends.
+ *
+ * <p>{@code !command} runs a shell command in the background and shows its output; the model sees it on its
+ * next request, unless it was typed as {@code !!command}. One runs at a time, and Esc cancels it.
  *
  * <p>{@code /resume}, {@code /fork}, {@code /tree} and {@code /copy} are {@link SessionCommands}; switching to
  * another session prints its history, as Pi re-renders the chat, and so does starting with one.
@@ -103,10 +109,15 @@ final class InteractiveMode implements SessionCommands.Host {
     private final Object runLock = new Object();
     /** The prompts in progress; replaced under {@code runLock}, read from the reader's key bindings too. */
     private volatile CompletableFuture<Void> run = CompletableFuture.completedFuture(null);
+    /** The shell command typed with {@code !} in progress; replaced on the reader's thread. */
+    private volatile CompletableFuture<Void> bash = CompletableFuture.completedFuture(null);
+    /** The session running {@link #bash}, which may have been switched away from since. */
+    private volatile AgentSession bashSession;
     private long lastInterrupt;
 
     InteractiveMode(AgentSession session, SessionFactory factory, Terminal terminal, Options options) {
         this.session = session;
+        this.bashSession = session;
         this.factory = factory;
         this.terminal = terminal;
         this.options = options;
@@ -126,6 +137,8 @@ final class InteractiveMode implements SessionCommands.Host {
                     }
                 })
                 .variable(LineReader.AMBIGUOUS_BINDING, ESCAPE_TIMEOUT_MILLIS)
+                // JLine would expand !! and !text from its history, as bash does; here they are shell commands.
+                .option(LineReader.Option.DISABLE_EVENT_EXPANSION, true)
                 .build();
         this.printer = new EventPrinter(options.theme(), this::width, reader::printAbove);
         this.status = new StatusLine(options.theme());
@@ -216,7 +229,7 @@ final class InteractiveMode implements SessionCommands.Host {
                 return exit();
             }
             try {
-                if (!command(text)) {
+                if (!bashCommand(text) && !command(text)) {
                     submit(text);
                 }
             } catch (RuntimeException e) {
@@ -224,6 +237,49 @@ final class InteractiveMode implements SessionCommands.Host {
                 reader.printAbove(options.theme().error("Error: " + e.getMessage()));
             }
         }
+    }
+
+    /**
+     * Pi's {@code handleBashCommand}: {@code !command} runs the command on a thread of its own, so the editor stays
+     * usable, and {@code !!command} keeps it from the model. Returns whether the text was one; a bare {@code !} is
+     * an ordinary message.
+     */
+    private boolean bashCommand(String text) {
+        @Nullable String command = shellCommand(text);
+        if (command == null) {
+            return false;
+        }
+        if (!bash.isDone()) {
+            notice(options.theme().warning("A bash command is already running. Press Esc to cancel it first."));
+            draft(text);
+            return true;
+        }
+        boolean excluded = text.startsWith("!!");
+        AgentSession current = session;
+        bashSession = current;
+        printer.bashStart(command, excluded);
+        bash = CompletableFuture.runAsync(() -> {
+            try {
+                BashResult result = current.executeBash(command, excluded, output -> { });
+                printer.bashEnd(new CodingMessage.BashExecution(command, result.output(), result.exitCode(),
+                        result.cancelled(), result.truncated(), result.fullOutputPath(), result.fullOutputError(),
+                        excluded, Instant.now()));
+            } catch (IOException e) {
+                notice(options.theme().error("Error: " + e.getMessage()));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, task -> Thread.ofVirtual().name("piji-bash").start(task));
+        return true;
+    }
+
+    /** The command of {@code !command} or {@code !!command}, or {@code null} for other text or a bare bang. */
+    private static @Nullable String shellCommand(String text) {
+        if (!text.startsWith("!")) {
+            return null;
+        }
+        String command = text.substring(text.startsWith("!!") ? 2 : 1).strip();
+        return command.isEmpty() ? null : command;
     }
 
     /** Runs a slash command other than quitting; returns whether the text was one. */
@@ -355,6 +411,10 @@ final class InteractiveMode implements SessionCommands.Host {
     }
 
     private int exit() {
+        if (!bash.isDone()) {
+            bashSession.abortBash();
+            bash.join();
+        }
         if (running()) {
             session.abort();
             session.waitForIdle();
@@ -370,7 +430,7 @@ final class InteractiveMode implements SessionCommands.Host {
         bind(keys, "piji-submit", this::enter, "\r", "\n");
         bind(keys, "piji-follow-up", this::followUp, KeyMap.alt('\r'), KeyMap.alt('\n'));
         bind(keys, "piji-dequeue", () -> restoreQueue(false), "\u001b[1;3A", "\u001b\u001b[A");
-        bind(keys, "piji-escape", () -> restoreQueue(true), KeyMap.esc());
+        bind(keys, "piji-escape", this::escape, KeyMap.esc());
         bind(keys, "piji-cycle-thinking", this::cycleThinking, "\u001b[Z");
         bind(keys, "piji-cycle-model", () -> notice(models.cycle()), KeyMap.ctrl('P'));
         bind(keys, "piji-select-model", this::selectModel, KeyMap.ctrl('L'));
@@ -388,11 +448,14 @@ final class InteractiveMode implements SessionCommands.Host {
         }
     }
 
-    /** Enter: while a run is in progress a plain message steers it, as Pi's submit handler; else submit. */
+    /**
+     * Enter: while a run is in progress a plain message steers it, as Pi's submit handler; else submit. Slash
+     * commands and shell commands are submitted, never sent to the model as steering.
+     */
     private void enter() {
         String text = reader.getBuffer().toString().strip();
         synchronized (runLock) {
-            if (running() && !text.isEmpty() && !text.startsWith("/")) {
+            if (running() && !text.isEmpty() && !text.startsWith("/") && shellCommand(text) == null) {
                 takeInput(text);
                 queue(text, true);
                 return;
@@ -461,6 +524,15 @@ final class InteractiveMode implements SessionCommands.Host {
             int count = queued.steering().size() + queued.followUps().size();
             notice(count == 0 ? "No queued messages to restore"
                     : "Restored " + count + " queued message" + (count > 1 ? "s" : "") + " to editor");
+        }
+    }
+
+    /** Esc, as Pi's: aborts the run in progress, else cancels the shell command in progress. */
+    private void escape() {
+        if (running()) {
+            restoreQueue(true);
+        } else if (!bash.isDone()) {
+            bashSession.abortBash();
         }
     }
 

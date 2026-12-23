@@ -47,6 +47,8 @@ record Theme(Colors colors) {
     private static final Rgb GREEN = new Rgb(104, 183, 141, 72);
     private static final Rgb RED = new Rgb(234, 127, 129, 174);
     private static final Rgb YELLOW = new Rgb(205, 154, 34, 172);
+    /** Near Pi's {@code bashMode} color, a light mint. */
+    private static final Rgb MINT = new Rgb(95, 215, 175, 79);
 
     private static final List<String> TRUE_COLOR_PROGRAMS = List.of("rex", "kitty", "ghostty", "wezterm",
             "warpterminal", "iterm.app", "alacritty", "vscode", "zed", "herdr");
@@ -162,6 +164,11 @@ record Theme(Colors colors) {
     /** Errors and removed diff lines. */
     String error(String text) {
         return fg(RED, text);
+    }
+
+    /** Shell commands run with {@code !}. */
+    String bash(String text) {
+        return fg(MINT, text);
     }
 
     String warning(String text) {

@@ -502,6 +502,57 @@ class InteractiveModeTest {
         assertThat(userText(requests.getFirst().messages().getLast())).isEqualTo("the answer");
     }
 
+    @Test
+    void bangRunsAShellCommandThatTheModelSeesUnlessDoubled() throws Exception {
+        reply("noted");
+        CompletableFuture<Integer> code = start("--model", "faux/faux-1");
+        await(() -> output().contains("Esc abort"));
+
+        keyboard.type("!echo visible\n");
+        await(() -> output().contains("$ echo visible\n  Running... (Esc to cancel)\n  visible\n"));
+        keyboard.type("!!echo hidden; exit 3\n");
+        await(() -> output().contains("  hidden\n  (exit 3)\n"));
+        keyboard.type("what ran?\n");
+        await(() -> statusCount() == 1);
+        keyboard.type("/quit\n");
+        assertThat(code.get()).isZero();
+
+        List<String> sent = requests.getFirst().messages().stream().map(InteractiveModeTest::userText)
+                .filter(text -> !text.isEmpty()).toList();
+        // The output keeps its final newline, as Pi's does.
+        assertThat(sent).containsExactly("Ran `echo visible`\n```\nvisible\n\n```", "what ran?");
+
+        // Resuming shows both commands again, the excluded one too.
+        out.reset();
+        CompletableFuture<Integer> resumed = start("--model", "faux/faux-1", "-r");
+        await(() -> output().contains("Type /resume <number|id> to switch."));
+        keyboard.type("1\n");
+        await(() -> output().contains("Resumed session"));
+        keyboard.type("/quit\n");
+        assertThat(resumed.get()).isZero();
+        assertThat(output()).contains("$ echo visible\n  visible\n\n$ echo hidden; exit 3\n  hidden\n  (exit 3)\n");
+    }
+
+    @Test
+    void oneShellCommandRunsAtATimeAndEscCancelsIt() throws Exception {
+        CompletableFuture<Integer> code = start("--model", "faux/faux-1", "--no-session");
+        await(() -> output().contains("Esc abort"));
+
+        keyboard.type("!sleep 30\n");
+        await(() -> output().contains("$ sleep 30\n  Running... (Esc to cancel)\n"));
+        keyboard.type("!echo next\n");
+        await(() -> output().contains("A bash command is already running. Press Esc to cancel it first."));
+        keyboard.type("\u001b");
+        await(() -> output().contains("  (cancelled)\n"));
+        // The refused command went back to the editor; Enter runs it now.
+        keyboard.type("\n");
+        await(() -> output().contains("$ echo next\n  Running... (Esc to cancel)\n  next\n"));
+        keyboard.type("! \n/quit\n");
+
+        assertThat(code.get()).isZero();
+        assertThat(requests).isEmpty();
+    }
+
     /** Keys typed by the test; reads block until there are some, and {@link #close()} ends the input. */
     private static final class Keyboard extends InputStream {
 

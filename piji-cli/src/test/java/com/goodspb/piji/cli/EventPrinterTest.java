@@ -226,4 +226,53 @@ class EventPrinterTest {
         assertThat(lines).containsExactly("[compaction]", "", "Compacted from 999 tokens (Ctrl+O to expand)", "",
                 "> next");
     }
+    private static CodingMessage.BashExecution bash(String command, String output, @Nullable Integer exitCode,
+            boolean cancelled, boolean excluded) {
+        return new CodingMessage.BashExecution(command, output, exitCode, cancelled, false, null, null, excluded,
+                Instant.EPOCH);
+    }
+
+    @Test
+    void aShellCommandShowsItsOutputUnderTheRunningLine() {
+        printer.bashStart("ls", false);
+        printer.bashEnd(bash("ls", "a\nb\n", 0, false, false));
+
+        assertThat(lines).containsExactly("$ ls", "  Running... (Esc to cancel)", "  a", "  b");
+    }
+
+    @Test
+    void aShellCommandIsShownWholeWhenOtherOutputCameInBetween() {
+        printer.bashStart("false", true);
+        tool("t1", "x\n", 1);
+        printer.bashEnd(bash("false", "", 1, false, true));
+
+        assertThat(lines).containsExactly("$ false", "  Running... (Esc to cancel)", "", "● bash  run t1", "  x",
+                "", "$ false", "  (exit 1)");
+    }
+
+    @Test
+    void longShellOutputShowsItsLastLinesUntilCtrlOExpandsIt() {
+        String output = "line\n".repeat(BashBlock.PREVIEW + 3);
+        printer.bashStart("yes", false);
+        printer.bashEnd(bash("yes", output, null, true, false));
+        printer.toggleTools();
+
+        assertThat(lines).hasSize(2 + 1 + BashBlock.PREVIEW + 1 + 1 + 1 + (BashBlock.PREVIEW + 3) + 1);
+        assertThat(lines.get(2)).isEqualTo("  ... (3 earlier lines, ctrl+o to expand)");
+        assertThat(lines.get(2 + 1 + BashBlock.PREVIEW)).isEqualTo("  (cancelled)");
+        assertThat(lines.get(2 + 1 + BashBlock.PREVIEW + 1)).isEqualTo("Tool output: expanded");
+        assertThat(lines.get(2 + 1 + BashBlock.PREVIEW + 2)).isEqualTo("$ yes");
+        assertThat(lines.getLast()).isEqualTo("  (cancelled)");
+    }
+
+    @Test
+    void replayShowsShellCommandsAndTheirTruncation() {
+        var truncated = new CodingMessage.BashExecution("cat big", "tail", 0, false, true, "/tmp/out.log", null,
+                false, Instant.EPOCH);
+        printer.replay(List.of(AgentMessage.of(UserMessage.of("hi")), truncated,
+                bash("pwd", "/work", 0, false, true)));
+
+        assertThat(lines).containsExactly("> hi", "$ cat big", "  tail",
+                "  [Output truncated. Full output: /tmp/out.log]", "", "$ pwd", "  /work", "");
+    }
 }

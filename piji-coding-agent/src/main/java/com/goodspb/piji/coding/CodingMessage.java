@@ -112,7 +112,13 @@ public sealed interface CodingMessage extends AppMessage {
             return text.toString();
         }
 
-        private String truncationNote() {
+        /**
+         * Returns what a truncated execution says about its full output, as Pi's {@code bashTruncationNote}:
+         * where it was saved, or why it could not be.
+         *
+         * @return the note, meaningful when {@link #truncated()} is set
+         */
+        public String truncationNote() {
             if (fullOutputPath != null) {
                 return "Output truncated. Full output: " + fullOutputPath;
             }

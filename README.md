@@ -66,7 +66,8 @@ piji -r                     # pick a session to resume
 ```
 
 In interactive mode, type `/help` for the commands (`/model`, `/tree`, `/fork`, `/resume`, `/new`, `/session`,
-`/compact`, `/copy`, `/thinking`) and keys. piji adds `AGENTS.md` (or `CLAUDE.md`) to the system prompt, from
+`/compact`, `/copy`, `/thinking`) and keys. `!command` runs a shell command and adds its output to the
+conversation, so the model sees it with your next message; `!!command` runs one without adding it. piji adds `AGENTS.md` (or `CLAUDE.md`) to the system prompt, from
 `~/.piji` and from each directory between the filesystem root and the working directory. Sessions are saved under
 `~/.piji/sessions/`.
 

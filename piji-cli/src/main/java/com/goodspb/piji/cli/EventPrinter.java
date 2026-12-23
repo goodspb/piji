@@ -32,8 +32,8 @@ import tools.jackson.databind.node.JsonNodeFactory;
 /**
  * Turns agent events into appended lines, after Pi's assistant message and tool execution components: thinking
  * in a muted italic (or one {@code Thinking...} line when hidden), assistant text as Markdown, and tool calls
- * as {@link ToolBlock}s, and compactions as Pi's compaction summary component. Blocks of different kinds, and
- * tool calls, are separated by a blank line.
+ * as {@link ToolBlock}s, compactions as Pi's compaction summary component, and shell commands typed with
+ * {@code !} as {@link BashBlock}s. Blocks of different kinds, and tool calls, are separated by a blank line.
  *
  * <p>Text is printed a whole line at a time, so the same output can go above an active prompt. Nothing printed
  * is redrawn: {@link #toggleTools()} and {@link #toggleThinking()} change how later output looks and reprint
@@ -51,6 +51,7 @@ final class EventPrinter {
     private final Consumer<String> sink;
     private final MarkdownLines markdown;
     private final ToolBlock tools;
+    private final BashBlock bash;
     private final Map<String, JsonNode> toolArgs = new HashMap<>();
     private final StringBuilder pending = new StringBuilder();
 
@@ -68,6 +69,10 @@ final class EventPrinter {
     private int userMessages;
     /** The lines of the call in progress, printed once the lock is released. */
     private @Nullable List<String> batch;
+    /** How many lines were printed, to tell whether a running shell command's lines are still the last ones. */
+    private long printed;
+    /** The value of {@link #printed} after the running shell command's lines, or -1. */
+    private long bashMark = -1;
 
     /**
      * Creates a printer.
@@ -81,6 +86,7 @@ final class EventPrinter {
         this.sink = lines;
         this.markdown = new MarkdownLines(theme, width);
         this.tools = new ToolBlock(theme);
+        this.bash = new BashBlock(theme);
     }
 
     void accept(AgentEvent event) {
@@ -111,6 +117,45 @@ final class EventPrinter {
             messages.forEach(this::replayMessage);
             if (last != Block.NONE) {
                 out("");
+            }
+        });
+    }
+
+    /**
+     * Shows that a shell command typed with {@code !} started: the command, then a line saying it runs.
+     *
+     * @param command the command
+     * @param excludeFromContext whether it was typed with {@code !!}
+     */
+    void bashStart(String command, boolean excludeFromContext) {
+        emit(() -> {
+            flushText();
+            begin(Block.TOOL);
+            out(bash.header(command, excludeFromContext));
+            out(ToolBlock.INDENT + theme.muted(BashBlock.RUNNING));
+            bashMark = printed;
+        });
+    }
+
+    /**
+     * Shows how a shell command ended: its output and status under the lines {@link #bashStart} printed, or the
+     * whole block again when other output came in between.
+     *
+     * @param execution the command and how it ended
+     */
+    void bashEnd(CodingMessage.BashExecution execution) {
+        emit(() -> {
+            ToolBlock.Rendered rendered = bash.render(execution, expandTools);
+            List<String> lines = rendered.lines();
+            if (printed == bashMark) {
+                lines = lines.subList(1, lines.size());
+            } else {
+                begin(Block.TOOL);
+            }
+            lines.forEach(this::out);
+            bashMark = -1;
+            if (rendered.collapsed()) {
+                lastCollapsed = () -> bash.render(execution, true).lines().forEach(this::out);
             }
         });
     }
@@ -146,6 +191,7 @@ final class EventPrinter {
     private void out(String line) {
         if (batch != null) {
             batch.add(line);
+            printed++;
         }
     }
 
@@ -278,6 +324,14 @@ final class EventPrinter {
                 }
             }
             case CodingMessage.CompactionSummary summary -> summary(summary.summary(), summary.tokensBefore());
+            case CodingMessage.BashExecution execution -> {
+                ToolBlock.Rendered rendered = bash.render(execution, expandTools);
+                begin(Block.TOOL);
+                rendered.lines().forEach(this::out);
+                if (rendered.collapsed()) {
+                    lastCollapsed = () -> bash.render(execution, true).lines().forEach(this::out);
+                }
+            }
             default -> { }
         }
     }
