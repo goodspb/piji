@@ -1,6 +1,12 @@
+import org.gradle.plugins.ide.eclipse.model.AbstractClasspathEntry
+import org.gradle.plugins.ide.eclipse.model.Classpath
+import org.gradle.plugins.ide.eclipse.model.Library
+import org.gradle.plugins.ide.eclipse.model.ProjectDependency
+
 // Shared Java settings for every piji project: toolchain, strict compiler flags and the test stack.
 plugins {
     java
+    eclipse
 }
 
 group = "com.goodspb"
@@ -37,5 +43,16 @@ tasks.withType<Test>().configureEach {
     testLogging {
         events("failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
+
+// Only for editors built on Eclipse's compiler, such as VS Code. In a project without a module-info.java (the
+// examples), it cannot find the Jackson types in the API of piji's modules unless the dependencies are marked as
+// modules. Gradle marks them itself in the projects that have one.
+if (!file("src/main/java/module-info.java").exists()) {
+    eclipse.classpath.file.whenMerged {
+        (this as Classpath).entries
+            .filter { it is Library || it is ProjectDependency }
+            .forEach { (it as AbstractClasspathEntry).entryAttributes["module"] = "true" }
     }
 }
