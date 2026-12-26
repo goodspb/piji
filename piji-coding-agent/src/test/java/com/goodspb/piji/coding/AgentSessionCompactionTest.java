@@ -242,6 +242,105 @@ class AgentSessionCompactionTest {
         assertThat(faux.pendingResponses()).isZero();
     }
 
+    private static AssistantMessage bigCall(int size) {
+        return FauxProvider.reply(FauxProvider.toolCall("big",
+                JsonNodeFactory.instance.objectNode().put("size", size)));
+    }
+
+    private static void assertFailed(CompactionEvent event, Reason reason) {
+        assertThat(event).isInstanceOfSatisfying(CompactionEvent.End.class, end -> {
+            assertThat(end.reason()).isEqualTo(reason);
+            assertThat(end.result()).isNull();
+            assertThat(end.errorMessage()).contains("summary rejected");
+        });
+    }
+
+    @Test
+    void aFailedThresholdCompactionIsNotRepeatedInTheSameRun() {
+        var session = session(new CompactionSettings(true, 1000, 200));
+        reply("ok");
+        session.prompt(tokens(1500)).join();
+        reply(bigCall(6800));
+        reply(FauxProvider.failure(StopReason.ERROR, "summary rejected"));
+        reply(bigCall(40));
+        reply(bigCall(40));
+        reply("done");
+
+        session.prompt("go").join();
+
+        // One attempt, neither repeated after the later tool calls nor when the run ended.
+        assertThat(events).hasSize(2).first().isEqualTo(new CompactionEvent.Start(Reason.THRESHOLD));
+        assertFailed(events.get(1), Reason.THRESHOLD);
+        assertThat(assistantTexts(session)).last().isEqualTo("done");
+        assertThat(faux.pendingResponses()).isZero();
+
+        // The next prompt may try again.
+        events.clear();
+        reply("HISTORY");
+        reply("TURN START");
+        reply("after");
+        session.prompt("next").join();
+
+        assertThat(events).hasSize(2).last().isInstanceOfSatisfying(CompactionEvent.End.class,
+                end -> assertThat(end.result()).isNotNull());
+        assertThat(assistantTexts(session)).last().isEqualTo("after");
+        assertThat(faux.pendingResponses()).isZero();
+    }
+
+    @Test
+    void aFailedCompactionBeforeAPromptIsNotRepeatedDuringItsRun() {
+        var session = session();
+        reply("first");
+        session.prompt(tokens(1200)).join();
+        reply("second");
+        reply(FauxProvider.failure(StopReason.ERROR, "summary rejected"));
+        session.prompt(tokens(2000)).join();
+        events.clear();
+
+        reply(FauxProvider.failure(StopReason.ERROR, "summary rejected"));
+        reply(bigCall(40));
+        reply("done");
+        session.prompt("go").join();
+
+        assertThat(events).hasSize(2);
+        assertFailed(events.get(1), Reason.THRESHOLD);
+        assertThat(assistantTexts(session)).last().isEqualTo("done");
+        assertThat(faux.pendingResponses()).isZero();
+    }
+
+    @Test
+    void manualCompactionWorksAfterAFailedAutomaticOne() {
+        var session = session();
+        reply("first");
+        session.prompt(tokens(1200)).join();
+        reply("second");
+        reply(FauxProvider.failure(StopReason.ERROR, "summary rejected"));
+        session.prompt(tokens(2000)).join();
+        assertFailed(events.getLast(), Reason.THRESHOLD);
+
+        reply("MANUAL SUMMARY");
+        assertThat(session.compact(null).summary()).isEqualTo("MANUAL SUMMARY");
+    }
+
+    @Test
+    void anOverflowIsStillRecoveredAfterAFailedThresholdCompaction() {
+        var session = session(new CompactionSettings(true, 1000, 200));
+        reply("ok");
+        session.prompt(tokens(1500)).join();
+        reply(bigCall(6800));
+        reply(FauxProvider.failure(StopReason.ERROR, "summary rejected"));
+        reply(FauxProvider.failure(StopReason.ERROR, TOO_LONG));
+        reply("HISTORY");
+        reply("TURN START");
+        reply("recovered");
+
+        session.prompt("go").join();
+
+        assertThat(events).hasSize(4).element(2).isEqualTo(new CompactionEvent.Start(Reason.OVERFLOW));
+        assertThat(assistantTexts(session)).last().isEqualTo("recovered");
+        assertThat(faux.pendingResponses()).isZero();
+    }
+
     @Test
     void abortWhenIdleDoesNotStopTheNextPrompt() {
         var session = session();

@@ -50,6 +50,7 @@ final class SessionCompactor {
     private final List<Consumer<CompactionEvent>> listeners = new CopyOnWriteArrayList<>();
     private volatile @Nullable CancellationToken running;
     private volatile boolean overflowRecoveryAttempted;
+    private volatile boolean thresholdCompactionFailed;
 
     SessionCompactor(Agent agent, AgentOptions options, SessionManager sessions, CompactionSettings settings) {
         this.agent = agent;
@@ -73,6 +74,15 @@ final class SessionCompactor {
         if (token != null) {
             token.cancel();
         }
+    }
+
+    /**
+     * Called when a prompt starts, before its first check. A threshold compaction that fails is not tried again
+     * until the next prompt: the context stays past the threshold, so every later turn would send the same
+     * request again. Overflow recovery and manual compaction are not affected.
+     */
+    void onPrompt() {
+        thresholdCompactionFailed = false;
     }
 
     /** As Pi, a new user message, or a response that ended normally, allows another overflow recovery. */
@@ -223,6 +233,9 @@ final class SessionCompactor {
      * @return whether a compaction was written
      */
     private boolean compactAutomatically(Reason reason, boolean willRetry, boolean idle) {
+        if (reason == Reason.THRESHOLD && thresholdCompactionFailed) {
+            return false;
+        }
         Optional<CompactionPreparation> preparation =
                 CompactionPreparation.prepare(sessions.branchPath(), settings.keepRecentTokens());
         if (preparation.isEmpty()) {
@@ -242,6 +255,9 @@ final class SessionCompactor {
         } catch (RuntimeException e) {
             boolean aborted = token.isCancelled();
             running = null;
+            if (reason == Reason.THRESHOLD) {
+                thresholdCompactionFailed = true;
+            }
             String prefix = reason == Reason.OVERFLOW ? "Context overflow recovery failed: " : "Auto-compaction failed: ";
             emit(new CompactionEvent.End(reason, null, aborted, false, aborted ? null : prefix + e.getMessage()));
             return false;

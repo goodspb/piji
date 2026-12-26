@@ -202,6 +202,7 @@ public final class AgentSession {
         content.addAll(images);
         var user = AgentMessage.of(new UserMessage(content, Instant.now()));
         return start(() -> {
+            compactor.onPrompt();
             // As Pi's _prepareRun: an aborted or failed last response is checked too.
             lastAssistantMessage().ifPresent(message -> compactor.check(message, false));
             // Results held while the run was starting go before its messages, as they would have while idle.
