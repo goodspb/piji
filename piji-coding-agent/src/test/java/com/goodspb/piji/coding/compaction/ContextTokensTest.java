@@ -10,11 +10,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.goodspb.piji.agent.AgentMessage;
 import com.goodspb.piji.ai.ImageContent;
 import com.goodspb.piji.ai.StopReason;
+import com.goodspb.piji.ai.SystemMessage;
 import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.ai.ThinkingContent;
 import com.goodspb.piji.ai.Usage;
 import com.goodspb.piji.ai.UsageCost;
 import com.goodspb.piji.ai.UserMessage;
+import com.goodspb.piji.coding.CodingMessage;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -25,6 +27,32 @@ class ContextTokensTest {
         assertThat(ContextTokens.estimate(user("abcd"))).isEqualTo(1);
         assertThat(ContextTokens.estimate(user("abcde"))).isEqualTo(2);
         assertThat(ContextTokens.estimate(user(""))).isZero();
+    }
+
+    @Test
+    void countsChineseJapaneseAndKoreanAsATokenPerCharacter() {
+        assertThat(ContextTokens.estimate(user("你好世界"))).isEqualTo(4);
+        assertThat(ContextTokens.estimate(user("你好，世界。"))).isEqualTo(6);
+        assertThat(ContextTokens.estimate(user("こんにちは"))).isEqualTo(5);
+        assertThat(ContextTokens.estimate(user("カタカナ"))).isEqualTo(4);
+        assertThat(ContextTokens.estimate(user("안녕하세요"))).isEqualTo(5);
+        // Outside the BMP: one character, two UTF-16 units.
+        assertThat(ContextTokens.estimate(user("𠮷"))).isEqualTo(1);
+        // Four Chinese characters, then eight others.
+        assertThat(ContextTokens.estimate(user("修复错误 in main"))).isEqualTo(6);
+        assertThat(ContextTokens.estimate(user("привет, мир!"))).isEqualTo(3);
+    }
+
+    @Test
+    void countsChineseInEveryKindOfMessage() {
+        var reply = assistant(List.of(new ThinkingContent("想一想", "sig", false), new TextContent("好的")),
+                Usage.EMPTY, StopReason.STOP);
+        assertThat(ContextTokens.estimate(reply)).isEqualTo(5);
+        assertThat(ContextTokens.estimate(toolCalls(call("c1", "read", "文件"))))
+                .isEqualTo(("read{\"path\":\"\"}".length() + 2 * 4 + 3) / 4);
+        assertThat(ContextTokens.estimate(AgentMessage.of(SystemMessage.of("你是助手")))).isEqualTo(4);
+        assertThat(ContextTokens.estimate(new CodingMessage.CompactionSummary("摘要", 10, Messages.TIME)))
+                .isEqualTo(2);
     }
 
     @Test

@@ -24,10 +24,12 @@ import tools.jackson.databind.node.JsonNodeFactory;
 
 /**
  * Context size, as Pi measures it: the provider's token count from the newest response that has one, plus a rough
- * estimate (a token per four characters) for the messages after it. The estimate errs on the high side.
+ * estimate for the messages after it: a token per four characters, or per character for Chinese, Japanese and
+ * Korean, which tokenizers split much finer than Latin text. Pi counts four characters per token for every script.
  */
 public final class ContextTokens {
 
+    private static final int CHARS_PER_TOKEN = 4;
     /** Pi counts an image as this many characters. */
     private static final int IMAGE_CHARS = 4800;
 
@@ -76,12 +78,12 @@ public final class ContextTokens {
             case LlmMessage(ToolResultMessage result) -> contentChars(result.content());
             case CodingMessage.CustomMessage custom -> contentChars(custom.content());
             case CodingMessage.BashExecution bash ->
-                    bash.excludeFromContext() ? 0 : bash.command().length() + bash.output().length();
-            case CodingMessage.BranchSummary summary -> summary.summary().length();
-            case CodingMessage.CompactionSummary summary -> summary.summary().length();
+                    bash.excludeFromContext() ? 0 : textChars(bash.command()) + textChars(bash.output());
+            case CodingMessage.BranchSummary summary -> textChars(summary.summary());
+            case CodingMessage.CompactionSummary summary -> textChars(summary.summary());
             default -> 0;
         };
-        return (chars + 3) / 4;
+        return (chars + CHARS_PER_TOKEN - 1) / CHARS_PER_TOKEN;
     }
 
     /**
@@ -129,10 +131,10 @@ public final class ContextTokens {
     public record Estimate(long tokens, long usageTokens, long trailingTokens, @Nullable Integer lastUsageIndex) {}
 
     private static long systemChars(SystemMessage system) {
-        long chars = system.content().length();
+        long chars = textChars(system.content());
         for (String section : system.sections().values()) {
             if (section != null) {
-                chars += section.length();
+                chars += textChars(section);
             }
         }
         if (!system.toolsAdded().isEmpty()) {
@@ -141,7 +143,7 @@ public final class ContextTokens {
                 tools.addObject().put("name", tool.name()).put("description", tool.description())
                         .set("parameters", tool.parameters());
             }
-            chars += tools.toString().length();
+            chars += textChars(tools.toString());
         }
         return chars;
     }
@@ -150,7 +152,7 @@ public final class ContextTokens {
         long chars = 0;
         for (UserContent block : content) {
             chars += switch (block) {
-                case TextContent text -> text.text().length();
+                case TextContent text -> textChars(text.text());
                 case ImageContent image -> IMAGE_CHARS;
             };
         }
@@ -161,11 +163,34 @@ public final class ContextTokens {
         long chars = 0;
         for (AssistantContent block : content) {
             chars += switch (block) {
-                case TextContent text -> text.text().length();
-                case ThinkingContent thinking -> thinking.thinking().length();
-                case ToolCall call -> call.name().length() + call.arguments().toString().length();
+                case TextContent text -> textChars(text.text());
+                case ThinkingContent thinking -> textChars(thinking.thinking());
+                case ToolCall call -> textChars(call.name()) + textChars(call.arguments().toString());
             };
         }
         return chars;
+    }
+
+    /** The length of a text, with a Chinese, Japanese or Korean character counted as a whole token. */
+    private static long textChars(String text) {
+        long chars = 0;
+        for (int i = 0; i < text.length(); ) {
+            int codePoint = text.codePointAt(i);
+            int units = Character.charCount(codePoint);
+            chars += isCjk(codePoint) ? CHARS_PER_TOKEN : units;
+            i += units;
+        }
+        return chars;
+    }
+
+    /** Whether a character is Chinese, Japanese or Korean, including their punctuation and full-width forms. */
+    private static boolean isCjk(int codePoint) {
+        return codePoint >= 0x1100 && (codePoint <= 0x11FF // Hangul Jamo
+                || codePoint >= 0x2E80 && codePoint <= 0xA4CF // radicals, punctuation, kana, ideographs
+                || codePoint >= 0xAC00 && codePoint <= 0xD7FF // Hangul syllables
+                || codePoint >= 0xF900 && codePoint <= 0xFAFF // compatibility ideographs
+                || codePoint >= 0xFE30 && codePoint <= 0xFE4F // compatibility forms
+                || codePoint >= 0xFF00 && codePoint <= 0xFFEF // half-width and full-width forms
+                || codePoint >= 0x20000 && codePoint <= 0x3FFFF); // supplementary ideographs
     }
 }
