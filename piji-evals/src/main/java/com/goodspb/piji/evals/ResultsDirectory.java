@@ -66,6 +66,17 @@ public final class ResultsDirectory {
         return path;
     }
 
+    /**
+     * Writes {@code report.txt} and {@code report.json}.
+     *
+     * @param report the report
+     * @throws IOException if they cannot be written
+     */
+    public void write(Report report) throws IOException {
+        Files.writeString(path.resolve("report.txt"), report.toText());
+        write("report.json", report.toJson());
+    }
+
     /** Appends a finished run, so an interrupted experiment keeps what it had. */
     void append(Observation observation) throws IOException {
         Files.writeString(path.resolve("observations.jsonl"),

@@ -1,6 +1,7 @@
 package com.goodspb.piji.evals;
 
 import com.goodspb.piji.ai.StopReason;
+import com.goodspb.piji.ai.Usage;
 import com.goodspb.piji.coding.session.MessageJson;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.node.JsonNodeFactory;
@@ -47,16 +48,20 @@ public record Observation(PlannedRun run, @Nullable Grade grade, @Nullable Strin
             json.put("errorMessage", record.errorMessage());
         }
         json.put("turns", record.turns()).put("toolCalls", record.toolCalls());
-        json.putObject("tokens")
-                .put("input", record.usage().input())
-                .put("output", record.usage().output())
-                .put("cacheRead", record.usage().cacheRead())
-                .put("cacheWrite", record.usage().cacheWrite())
-                .put("total", record.usage().totalTokens());
+        json.set("tokens", tokens(record.usage()));
         if (record.priced()) {
             json.put("costUsd", record.usage().cost().total());
         }
         json.put("elapsedMs", record.elapsed().toMillis());
         return json;
+    }
+
+    static ObjectNode tokens(Usage usage) {
+        return JsonNodeFactory.instance.objectNode()
+                .put("input", usage.input())
+                .put("output", usage.output())
+                .put("cacheRead", usage.cacheRead())
+                .put("cacheWrite", usage.cacheWrite())
+                .put("total", usage.totalTokens());
     }
 }
