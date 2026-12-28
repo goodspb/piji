@@ -2,12 +2,14 @@ package com.goodspb.piji.coding.tools;
 
 import static com.goodspb.piji.coding.tools.TestContext.text;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import com.goodspb.piji.agent.ToolResult;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
@@ -88,6 +90,20 @@ class EditToolTest {
 
         assertThat(result.isError()).isFalse();
         assertThat(Files.readString(f)).isEqualTo("say(\"hello\")\nnext\n");
+    }
+
+    @Test
+    void matchesTextOfOnlySpaces() throws IOException {
+        Path f = file("s.txt", "a  b\nc d\n");
+
+        ToolResult result = assertTimeoutPreemptively(Duration.ofSeconds(10), () -> edit("s.txt", "  ", " "));
+        ToolResult twice = assertTimeoutPreemptively(Duration.ofSeconds(10), () -> edit("s.txt", " ", "_"));
+        ToolResult missing = assertTimeoutPreemptively(Duration.ofSeconds(10), () -> edit("s.txt", "    ", "_"));
+
+        assertThat(result.isError()).isFalse();
+        assertThat(text(twice)).startsWith("Found 2 occurrences of the text in s.txt.");
+        assertThat(text(missing)).startsWith("Could not find the exact text in s.txt.");
+        assertThat(Files.readString(f)).isEqualTo("a b\nc d\n");
     }
 
     @Test

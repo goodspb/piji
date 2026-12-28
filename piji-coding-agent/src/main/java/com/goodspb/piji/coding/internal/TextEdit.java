@@ -80,11 +80,14 @@ public final class TextEdit {
         String base = exact >= 0 ? content : normalizeForFuzzyMatch(content);
         String target = exact >= 0 ? old : normalizeForFuzzyMatch(old);
         int index = exact >= 0 ? exact : base.indexOf(target);
-        if (index < 0) {
+        // Text of only spaces is empty once normalized, which would match everywhere: it only matches exactly.
+        boolean blank = normalizeForFuzzyMatch(old).isEmpty();
+        if (index < 0 || exact < 0 && blank) {
             throw new EditException("Could not find the exact text in " + path
                     + ". The old text must match exactly including all whitespace and newlines.");
         }
-        int occurrences = countOccurrences(normalizeForFuzzyMatch(base), normalizeForFuzzyMatch(old));
+        int occurrences = blank ? countOccurrences(base, old)
+                : countOccurrences(normalizeForFuzzyMatch(base), normalizeForFuzzyMatch(old));
         if (occurrences > 1) {
             throw new EditException("Found " + occurrences + " occurrences of the text in " + path
                     + ". The text must be unique. Please provide more context to make it unique.");
