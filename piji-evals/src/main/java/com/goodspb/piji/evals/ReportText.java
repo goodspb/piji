@@ -89,7 +89,7 @@ final class ReportText {
     }
 
     /** Provider errors can be whole web pages; {@code report.json} has the full text. */
-    private static String shorten(String reason) {
+    static String shorten(String reason) {
         String oneLine = reason.strip().replaceAll("\\s+", " ");
         return oneLine.length() <= MAX_REASON ? oneLine : oneLine.substring(0, MAX_REASON) + "...";
     }

@@ -1,5 +1,6 @@
 package com.goodspb.piji.evals;
 
+import com.goodspb.piji.ai.ApiKeyResolver;
 import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.PijiAi;
 import com.goodspb.piji.ai.StopReason;
@@ -33,16 +34,19 @@ public final class EvalRunner {
 
     private final PijiAi ai;
     private final Function<String, Optional<Model>> models;
+    private final ApiKeyResolver apiKeys;
 
     /**
      * Creates a runner.
      *
-     * @param ai calls the models and knows their API keys
+     * @param ai calls the models
      * @param models finds a model by {@code provider/id}
+     * @param apiKeys asked for a provider's key before the environment
      */
-    public EvalRunner(PijiAi ai, Function<String, Optional<Model>> models) {
+    public EvalRunner(PijiAi ai, Function<String, Optional<Model>> models, ApiKeyResolver apiKeys) {
         this.ai = ai;
         this.models = models;
+        this.apiKeys = apiKeys;
     }
 
     /**
@@ -131,6 +135,7 @@ public final class EvalRunner {
     private SessionOptions options(RunSandbox sandbox, Variant variant, Model model, SessionManager sessions) {
         SessionOptions.Builder base = SessionOptions.builder(model)
                 .ai(ai)
+                .apiKeys(apiKeys)
                 .cwd(sandbox.workdir())
                 .tools(CodingTools.defaults(sandbox.shell()))
                 .thinking(model.reasoning() ? ThinkingLevel.MEDIUM : ThinkingLevel.OFF)

@@ -36,7 +36,7 @@ class EvalRunnerTest {
 
     private final FauxProvider faux = new FauxProvider();
     private final EvalRunner runner = new EvalRunner(PijiAi.builder().provider(faux).build(),
-            model -> model.equals(MODEL) ? Optional.of(FauxProvider.SCRIPTED) : Optional.empty());
+            model -> model.equals(MODEL) ? Optional.of(FauxProvider.SCRIPTED) : Optional.empty(), provider -> null);
     private Path fixture;
 
     @BeforeEach
