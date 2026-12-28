@@ -37,6 +37,18 @@ public interface AgentTool {
     JsonNode parameters();
 
     /**
+     * Repairs arguments before they are checked against {@link #parameters()}, for tools that accept shapes models
+     * send although the schema does not allow them. Must not change {@code args}; the default returns them as they
+     * are.
+     *
+     * @param args the arguments as the model sent them, of any JSON type
+     * @return the arguments to check
+     */
+    default JsonNode prepareArguments(JsonNode args) {
+        return args;
+    }
+
+    /**
      * Runs the tool. The arguments have already been checked and coerced against {@link #parameters()}.
      *
      * <p>Report a failure either by throwing or by returning a result with {@link ToolResult#isError()} set;

@@ -34,7 +34,7 @@ is withheld and the command exits with 1. Failed tasks alone do not change the e
 | Name | Question |
 |---|---|
 | `smoke` | Does the whole chain work? Easy tasks, compares nothing |
-| `edit-shape` | Should one `edit` call take a list of replacements instead of a single one? |
+| `edit-shape` | Is `edit` with a list of replacements, as in piji, better than one replacement per call? |
 
 ## Adding an experiment
 

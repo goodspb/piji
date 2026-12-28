@@ -51,12 +51,12 @@ class EditShapeTest {
     @Test
     void onlyTheEditToolDiffers() {
         var tools = CodingTools.defaults();
-        assertThat(DESIGN.control().tools().apply(tools)).isEqualTo(tools);
         var treatment = DESIGN.treatment();
         assertThat(treatment).isNotNull();
-        var changed = treatment.tools().apply(tools);
+        assertThat(treatment.tools().apply(tools)).isEqualTo(tools);
+        var changed = DESIGN.control().tools().apply(tools);
         assertThat(changed).hasSize(4);
-        assertThat(changed.get(2)).isInstanceOf(MultiEditTool.class);
+        assertThat(changed.get(2)).isInstanceOf(SingleEditTool.class);
         assertThat(List.of(changed.get(0), changed.get(1), changed.get(3)))
                 .containsExactly(tools.get(0), tools.get(1), tools.get(3));
     }

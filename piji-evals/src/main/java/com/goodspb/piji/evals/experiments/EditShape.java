@@ -19,7 +19,8 @@ import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 /**
- * Whether an edit tool that takes several replacements per call does better than one that takes a single replacement.
+ * Whether an edit tool that takes several replacements per call, as piji's does, does better than one that takes a
+ * single replacement.
  * Three tasks need many changes spread over one file, with similar text around them; one task needs a single change,
  * to see whether the richer arguments get in the way of ordinary edits.
  */
@@ -92,15 +93,15 @@ final class EditShape {
                         - 6: unknown priority
                         """.strip(), (workdir, run) -> GraderCommand.succeeds(workdir, CHECK_EXIT_CODES)
                                 ? Grade.pass("every exit code is right") : Grade.fail("a command behaves wrongly"))),
-                Variant.unchanged("single"), Variant.withTools("list", EditShape::withMultiEdit));
+                Variant.withTools("single", EditShape::withSingleEdit), Variant.unchanged("list"));
     }
 
     private static EvalCase evalCase(String id, Path fixture, String task, Grader grader) {
         return new EvalCase(id, fixture, task, grader, TIMEOUT);
     }
 
-    private static List<CodingTool> withMultiEdit(List<CodingTool> tools) {
-        return tools.stream().map(tool -> tool.name().equals("edit") ? new MultiEditTool() : tool).toList();
+    private static List<CodingTool> withSingleEdit(List<CodingTool> tools) {
+        return tools.stream().map(tool -> tool.name().equals("edit") ? new SingleEditTool() : tool).toList();
     }
 
     private static String settingsTask(List<Setting> settings) {

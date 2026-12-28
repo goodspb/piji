@@ -10,10 +10,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 class EditToolTest {
@@ -24,8 +26,21 @@ class EditToolTest {
     Path dir;
 
     private ToolResult edit(String path, String oldText, String newText) throws IOException {
-        var args = JSON.createObjectNode().put("path", path).put("oldText", oldText).put("newText", newText);
+        return edits(path, oldText, newText);
+    }
+
+    /** Runs the tool with a list of edits, given as old and new texts in turn. */
+    private ToolResult edits(String path, String... texts) throws IOException {
+        var args = JSON.createObjectNode().put("path", path);
+        var list = args.putArray("edits");
+        for (int i = 0; i < texts.length; i += 2) {
+            list.addObject().put("oldText", texts[i]).put("newText", texts[i + 1]);
+        }
         return new EditTool().execute("call-1", args, new TestContext(dir));
+    }
+
+    private static JsonNode json(String text) {
+        return JSON.readTree(text.replace('\'', '"'));
     }
 
     private Path file(String name, String content) throws IOException {
@@ -90,6 +105,96 @@ class EditToolTest {
 
         assertThat(result.isError()).isFalse();
         assertThat(Files.readString(f)).isEqualTo("say(\"hello\")\nnext\n");
+    }
+
+    @Test
+    void appliesEveryEditToTheOriginalInAnyOrder() throws IOException {
+        Path f = file("f.txt", numbered(30));
+
+        // The first edit creates another "l2\n", which must not confuse the second.
+        ToolResult result = edits("f.txt", "l29\n", "l2\n", "l2\n", "two\nmore\n", "l1\n", "");
+
+        assertThat(text(result)).isEqualTo("Successfully replaced 3 block(s) in f.txt.");
+        assertThat(Files.readString(f)).isEqualTo(numbered(30).replace("l29\n", "l2\n")
+                .replaceFirst("l1\nl2\n", "two\nmore\n"));
+        assertThat(result.details().get("firstChangedLine").asInt()).isEqualTo(1);
+        assertThat(result.details().get("diff").asString()).contains("- 1 l1", "+ 2 more", "    ...",
+                "-29 l29", "+29 l2");
+        assertThat(result.details().get("patch").asString().lines().filter(line -> line.startsWith("@@"))).hasSize(2);
+    }
+
+    @Test
+    void appliesNothingIfOneEditFails() throws IOException {
+        Path f = file("f.txt", "one\ntwo\nthree\n");
+
+        assertThat(text(edits("f.txt", "one", "1", "six", "6"))).isEqualTo("Could not find edits[1] in f.txt. The"
+                + " oldText must match exactly including all whitespace and newlines. None of the edits were applied.");
+        assertThat(text(edits("f.txt", "e\n", "E\n", "two", "2"))).isEqualTo("Found 2 occurrences of edits[0] in"
+                + " f.txt. Each oldText must be unique. Please provide more context to make it unique. None of the"
+                + " edits were applied.");
+        assertThat(text(edits("f.txt", "two\nthree", "x", "one\ntwo", "y"))).isEqualTo("edits[1] and edits[0]"
+                + " overlap in f.txt. Merge them into one edit or target disjoint regions. None of the edits were"
+                + " applied.");
+        assertThat(text(edits("f.txt", "one", "1", "", "x"))).startsWith("edits[1].oldText must not be empty");
+        assertThat(text(edits("f.txt", "one", "one", "two", "two"))).startsWith("No changes made to f.txt.");
+        assertThat(text(edits("f.txt"))).isEqualTo("edits must contain at least one replacement.");
+        assertThat(edits("f.txt", "one", "1", "six", "6").isError()).isTrue();
+        assertThat(Files.readString(f)).isEqualTo("one\ntwo\nthree\n");
+    }
+
+    @Test
+    void adjacentEditsDoNotOverlap() throws IOException {
+        Path f = file("f.txt", "one\ntwo\nthree\n");
+
+        edits("f.txt", "two\n", "2\n", "one\n", "1\n");
+
+        assertThat(Files.readString(f)).isEqualTo("1\n2\nthree\n");
+    }
+
+    @Test
+    void severalEditsKeepMixedLineEndings() throws IOException {
+        Path f = file("mixed.txt", "one\r\ntwo\nthree\r\nfour\nfive\r\n");
+
+        edits("mixed.txt", "one", "1\n1.5", "four", "4\n4.5", "five\n", "5\n6\n");
+
+        assertThat(Files.readString(f)).isEqualTo("1\r\n1.5\r\ntwo\nthree\r\n4\n4.5\n5\r\n6\r\n");
+    }
+
+    @Test
+    void aFuzzyMatchKeepsTheLinesNoEditTouches() throws IOException {
+        Path f = file("q.txt", "a \u201Cb\u201D c   \nkeep\u2014this  \nd e\u00A0f\nlast  \n");
+
+        ToolResult result = edits("q.txt", "a \"b\"", "A", " c", " C", "e f\nlast", "E\nLAST");
+
+        assertThat(text(result)).startsWith("Successfully replaced 3 block(s)");
+        assertThat(Files.readString(f)).isEqualTo("A C\nkeep\u2014this  \nd E\nLAST\n");
+    }
+
+    @Test
+    void acceptsTheShapesSomeModelsSendInstead() {
+        JsonNode wanted = json("{'path': 'f', 'edits': [{'oldText': 'a', 'newText': 'b'}]}");
+        var tool = new EditTool();
+        JsonNode topLevel = json("{'path': 'f', 'oldText': 'a', 'newText': 'b'}");
+
+        assertThat(tool.prepareArguments(wanted)).isEqualTo(wanted);
+        assertThat(tool.prepareArguments(topLevel)).isEqualTo(wanted);
+        assertThat(topLevel.has("oldText")).as("the arguments are not changed").isTrue();
+        assertThat(tool.prepareArguments(json("{'path': 'f', 'edits': {'oldText': 'a', 'newText': 'b'}}")))
+                .isEqualTo(wanted);
+        for (JsonNode edits : List.of(wanted.get("edits"), wanted.get("edits").get(0))) {
+            assertThat(tool.prepareArguments(JSON.createObjectNode().put("path", "f").put("edits", edits.toString())))
+                    .isEqualTo(wanted);
+        }
+        assertThat(tool.prepareArguments(json("{'path': 'f', 'edits': [{'oldText': 'c', 'newText': 'd'}],"
+                + " 'oldText': 'a', 'newText': 'b'}")).get("edits")).hasSize(2);
+    }
+
+    @Test
+    void leavesArgumentsItCannotRepairForTheCheck() {
+        for (String args : List.of("{'path': 'f', 'edits': 'a to b'}", "{'path': 'f', 'oldText': 'a'}", "{'path': 'f'}",
+                "[]", "null")) {
+            assertThat(new EditTool().prepareArguments(json(args))).as(args).isEqualTo(json(args));
+        }
     }
 
     @Test

@@ -213,6 +213,52 @@ class AgentLoopTest {
     }
 
     @Test
+    void toolsCanRepairArgumentsBeforeTheyAreChecked() {
+        var lenient = new AgentTool() {
+            @Override
+            public String name() {
+                return "echo";
+            }
+
+            @Override
+            public String label() {
+                return "echo";
+            }
+
+            @Override
+            public String description() {
+                return "Echoes.";
+            }
+
+            @Override
+            public JsonNode parameters() {
+                return echo.parameters();
+            }
+
+            @Override
+            public JsonNode prepareArguments(JsonNode args) {
+                return args.has("message") ? args(args.get("message").asString()) : args;
+            }
+
+            @Override
+            public ToolResult execute(String toolCallId, JsonNode args, ToolContext ctx) {
+                return ToolResult.text(args.toString());
+            }
+        };
+        ObjectNode sent = JSON.createObjectNode().put("message", "hi");
+        faux.enqueue(
+                (context, model) -> callTools(FauxProvider.toolCall("echo", sent),
+                        FauxProvider.toolCall("echo", JSON.createObjectNode().put("other", "hi"))),
+                (context, model) -> FauxProvider.text("done"));
+
+        List<ToolResultMessage> results = toolResults(run(options(lenient).build(), "go"));
+
+        assertThat(text(results.get(0))).isEqualTo("{\"text\":\"hi\"}");
+        assertThat(text(results.get(1))).startsWith("Validation failed for tool \"echo\"").contains("\"other\"");
+        assertThat(sent.has("message")).isTrue();
+    }
+
+    @Test
     void unparsableArgumentsGetTheParseError() {
         var call = new ToolCall("c1", "echo", JSON.createObjectNode(), "Unexpected end of input");
         var runner = new ToolRunner(options(echo).build(), cancel, events::add);

@@ -68,7 +68,8 @@ class SystemPromptTest {
                 <tools>
                 - read: Read file contents
                 - bash: Execute bash commands (ls, grep, find, etc.)
-                - edit: Make precise file edits with exact text replacement
+                - edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one \
+                call
                 - write: Create or overwrite files
 
                 Additional tools may be available.
@@ -77,9 +78,9 @@ class SystemPromptTest {
                 <rules>
                 - Use bash for file operations like ls, rg, find
                 - Use read to examine files instead of cat or sed.
-                - Use edit for targeted changes.
-                - oldText must exactly and uniquely match the file. Keep matches short; include only enough \
-                surrounding text to make them unique.
+                - Use edit for targeted changes. Batch changes to one file in a single call.
+                - Each edits[].oldText must exactly and uniquely match the original file. Keep matches short and \
+                non-overlapping; include only enough surrounding text to make them unique.
                 - Use write only for new files or complete rewrites.
                 - Be concise in your responses
                 - Show file paths clearly when working with files

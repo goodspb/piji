@@ -129,13 +129,13 @@ final class ToolRunner {
         return message;
     }
 
-    /** Validates and coerces the arguments; the messages match Pi's {@code validateToolArguments}. */
+    /** Prepares, validates and coerces the arguments; the messages match Pi's {@code validateToolArguments}. */
     private static JsonNode validate(AgentTool tool, ToolCall call) {
         if (call.argumentsError() != null) {
             throw new InvalidArgumentsException(
                     "Invalid arguments for tool \"" + call.name() + "\": " + call.argumentsError());
         }
-        var validation = SchemaValidator.parse(tool.parameters(), call.arguments());
+        var validation = SchemaValidator.parse(tool.parameters(), tool.prepareArguments(call.arguments()));
         if (validation.ok()) {
             return validation.value();
         }
