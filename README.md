@@ -31,7 +31,7 @@ Each module brings the ones below it, so an agent needs only `piji-agent`:
 
 ```kotlin
 dependencies {
-    implementation("com.goodspb:piji-agent:0.2.0")
+    implementation("com.goodspb:piji-agent:0.3.0")
 }
 ```
 
@@ -67,9 +67,9 @@ piji -r                     # pick a session to resume
 
 In interactive mode, type `/help` for the commands (`/model`, `/tree`, `/fork`, `/resume`, `/new`, `/session`,
 `/compact`, `/copy`, `/thinking`) and keys. `!command` runs a shell command and adds its output to the
-conversation, so the model sees it with your next message; `!!command` runs one without adding it. piji adds `AGENTS.md` (or `CLAUDE.md`) to the system prompt, from
-`~/.piji` and from each directory between the filesystem root and the working directory. Sessions are saved under
-`~/.piji/sessions/`.
+conversation, so the model sees it with your next message; `!!command` runs one without adding it. piji adds `AGENTS.md`
+(or `CLAUDE.md`) to the system prompt, from `~/.piji` and from each directory between the filesystem root and the
+working directory. Sessions are saved under `~/.piji/sessions/`.
 
 Skills follow the [Agent Skills](https://agentskills.io) standard: put a `SKILL.md` with a `name` and a
 `description` in its frontmatter under `~/.piji/skills/<name>/` or `.piji/skills/<name>/`. piji lists each skill's
