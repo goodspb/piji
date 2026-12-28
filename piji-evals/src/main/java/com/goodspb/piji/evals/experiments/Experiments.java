@@ -16,6 +16,6 @@ public final class Experiments {
      * @return the experiments
      */
     public static List<ExperimentDesign> all(Path cases) {
-        return List.of(Smoke.design(cases));
+        return List.of(Smoke.design(cases), EditShape.design(cases));
     }
 }

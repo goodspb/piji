@@ -22,14 +22,21 @@ The results are in `.eval/<time>_<experiment>/`:
 |---|---|
 | `protocol.json` | what was run: cases, variants, models, version and commit |
 | `expected-runs.json` | every planned run |
-| `observations.jsonl` | one line per finished run: score or error, tokens, cost, turns |
+| `observations.jsonl` | one line per finished run: score or error, tokens, cost, turns, tool calls |
 | `sessions/` | the full transcripts |
 | `report.txt`, `report.json` | the comparison |
 
 A run that times out or whose request fails is errored, not failed. While any run is errored or missing, the pass rate
 is withheld and the command exits with 1. Failed tasks alone do not change the exit code.
 
+## Experiments
+
+| Name | Question |
+|---|---|
+| `smoke` | Does the whole chain work? Easy tasks, compares nothing |
+| `edit-shape` | Should one `edit` call take a list of replacements instead of a single one? |
+
 ## Adding an experiment
 
-Put each task's project in `cases/<id>/`, write the cases and variants in a class in the `experiments` package, and add
+Put the tasks' projects in `cases/`, write the cases and variants in a class in the `experiments` package, and add
 it to `Experiments.all`. Graders must be deterministic: they check files and exit codes, and never ask a model.

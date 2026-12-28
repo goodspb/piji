@@ -101,11 +101,14 @@ public record Report(String experiment, String control, @Nullable String treatme
      * @param passRate the share of runs that passed, or {@code null} if a pair is incomplete
      * @param tokens tokens per run, or {@code null} without complete pairs
      * @param turns responses per run, or {@code null} without complete pairs
+     * @param toolCalls tool calls per run, or {@code null} without complete pairs
+     * @param toolErrors tool calls that failed per run, or {@code null} without complete pairs
      * @param costUsd cost per run, or {@code null} without complete pairs of a model with prices
      * @param flags what to know before trusting the pass rate
      */
     public record Comparison(int planned, int eligible, @Nullable Paired passRate, @Nullable Paired tokens,
-            @Nullable Paired turns, @Nullable Paired costUsd, List<Flag> flags) {
+            @Nullable Paired turns, @Nullable Paired toolCalls, @Nullable Paired toolErrors,
+            @Nullable Paired costUsd, List<Flag> flags) {
 
         /** Copies the flags. */
         public Comparison {
@@ -148,10 +151,11 @@ public record Report(String experiment, String control, @Nullable String treatme
      * @param usage tokens and cost
      * @param turns responses
      * @param toolCalls tool calls
+     * @param toolErrors tool calls that failed
      * @param elapsed how long the agent worked
      */
     public record Total(String variant, int runs, int errored, int pricedRuns, Usage usage, int turns, int toolCalls,
-            Duration elapsed) {}
+            int toolErrors, Duration elapsed) {}
 
     /**
      * Compares the outcomes of an experiment.

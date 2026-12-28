@@ -37,8 +37,8 @@ class SmokeTest {
     }
 
     private Grade grade(EvalCase evalCase, String answer) throws Exception {
-        return evalCase.grader().grade(workdir, new RunRecord(StopReason.STOP, null, answer, 1, 0, Usage.EMPTY, false,
-                Duration.ofSeconds(1)));
+        return evalCase.grader().grade(workdir, new RunRecord(StopReason.STOP, null, answer, 1, 0, 0, Usage.EMPTY,
+                false, Duration.ofSeconds(1)));
     }
 
     private void replace(String file, String from, String to) throws IOException {

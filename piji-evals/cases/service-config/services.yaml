@@ -1,0 +1,155 @@
+# Limits of the production services. Every service has the same keys.
+
+gateway:
+  owner: platform
+  port: 8100
+  replicas: 3
+  timeout_ms: 5000
+  retries: 2
+  pool_size: 20
+  cache_ttl_s: 300
+  log_level: info
+  health_path: /gateway/health
+
+billing:
+  owner: payments
+  port: 8101
+  replicas: 3
+  timeout_ms: 5000
+  retries: 2
+  pool_size: 20
+  cache_ttl_s: 300
+  log_level: info
+  health_path: /billing/health
+
+accounts:
+  owner: identity
+  port: 8102
+  replicas: 3
+  timeout_ms: 5000
+  retries: 2
+  pool_size: 20
+  cache_ttl_s: 300
+  log_level: info
+  health_path: /accounts/health
+
+search:
+  owner: discovery
+  port: 8103
+  replicas: 3
+  timeout_ms: 5000
+  retries: 2
+  pool_size: 20
+  cache_ttl_s: 300
+  log_level: info
+  health_path: /search/health
+
+catalog:
+  owner: discovery
+  port: 8104
+  replicas: 3
+  timeout_ms: 5000
+  retries: 2
+  pool_size: 20
+  cache_ttl_s: 300
+  log_level: info
+  health_path: /catalog/health
+
+checkout:
+  owner: payments
+  port: 8105
+  replicas: 3
+  timeout_ms: 5000
+  retries: 2
+  pool_size: 20
+  cache_ttl_s: 300
+  log_level: info
+  health_path: /checkout/health
+
+inventory:
+  owner: logistics
+  port: 8106
+  replicas: 3
+  timeout_ms: 5000
+  retries: 2
+  pool_size: 20
+  cache_ttl_s: 300
+  log_level: info
+  health_path: /inventory/health
+
+shipping:
+  owner: logistics
+  port: 8107
+  replicas: 3
+  timeout_ms: 5000
+  retries: 2
+  pool_size: 20
+  cache_ttl_s: 300
+  log_level: info
+  health_path: /shipping/health
+
+reviews:
+  owner: community
+  port: 8108
+  replicas: 3
+  timeout_ms: 5000
+  retries: 2
+  pool_size: 20
+  cache_ttl_s: 300
+  log_level: info
+  health_path: /reviews/health
+
+notifications:
+  owner: platform
+  port: 8109
+  replicas: 3
+  timeout_ms: 5000
+  retries: 2
+  pool_size: 20
+  cache_ttl_s: 300
+  log_level: info
+  health_path: /notifications/health
+
+reports:
+  owner: insights
+  port: 8110
+  replicas: 3
+  timeout_ms: 5000
+  retries: 2
+  pool_size: 20
+  cache_ttl_s: 300
+  log_level: info
+  health_path: /reports/health
+
+media:
+  owner: content
+  port: 8111
+  replicas: 3
+  timeout_ms: 5000
+  retries: 2
+  pool_size: 20
+  cache_ttl_s: 300
+  log_level: info
+  health_path: /media/health
+
+audit:
+  owner: security
+  port: 8112
+  replicas: 3
+  timeout_ms: 5000
+  retries: 2
+  pool_size: 20
+  cache_ttl_s: 300
+  log_level: info
+  health_path: /audit/health
+
+scheduler:
+  owner: platform
+  port: 8113
+  replicas: 3
+  timeout_ms: 5000
+  retries: 2
+  pool_size: 20
+  cache_ttl_s: 300
+  log_level: info
+  health_path: /scheduler/health

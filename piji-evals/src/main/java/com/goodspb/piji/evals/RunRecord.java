@@ -13,9 +13,10 @@ import org.jspecify.annotations.Nullable;
  * @param finalText the text of the last response
  * @param turns how many responses the agent finished
  * @param toolCalls how many tool calls it ran
+ * @param toolErrors how many of them gave the model an error
  * @param usage the tokens and cost of all responses and compactions
  * @param priced whether the model has prices; without them the cost in {@code usage} means nothing
  * @param elapsed how long the agent worked
  */
 public record RunRecord(@Nullable StopReason stopReason, @Nullable String errorMessage, String finalText, int turns,
-        int toolCalls, Usage usage, boolean priced, Duration elapsed) {}
+        int toolCalls, int toolErrors, Usage usage, boolean priced, Duration elapsed) {}

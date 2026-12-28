@@ -49,16 +49,20 @@ final class ReportText {
                 ? "withheld, because some " + (compared ? "pairs are incomplete" : "runs have no score")
                 : paired(result.passRate(), result, rate -> format("%.1f%%", rate * 100),
                         delta -> format("%+.1f pp", delta * 100)));
-        row("Tokens", paired(result.tokens(), result, value -> format("%.1f", value),
-                delta -> format("%+.1f", delta)));
-        row("Turns", paired(result.turns(), result, value -> format("%.1f", value),
-                delta -> format("%+.1f", delta)));
+        count("Tokens", result.tokens(), result);
+        count("Turns", result.turns(), result);
+        count("Tools", result.toolCalls(), result);
+        count("Tool errs", result.toolErrors(), result);
         row("Cost", paired(result.costUsd(), result, value -> format("$%.4f", value),
                 delta -> (delta < 0 ? "-" : "+") + format("$%.4f", Math.abs(delta))));
         List<Report.Flag> flags = result.flags();
         if (!flags.isEmpty()) {
             row("Flags", flags.stream().map(Report.Flag::label).collect(Collectors.joining(", ")));
         }
+    }
+
+    private void count(String label, Report.@Nullable Paired mean, Report.Comparison result) {
+        row(label, paired(mean, result, value -> format("%.1f", value), delta -> format("%+.1f", delta)));
     }
 
     /** The difference and both means, or the only mean; and how many pairs have the number, if not all. */
@@ -85,7 +89,8 @@ final class ReportText {
                         : " (" + total.pricedRuns() + " of " + total.runs() + " runs priced)");
         line("  " + total.variant() + ": " + total.runs() + " runs, " + total.errored() + " errored, "
                 + total.usage().totalTokens() + " tokens, " + cost + ", " + total.turns() + " turns, "
-                + total.toolCalls() + " tool calls, " + format("%.1f s", total.elapsed().toMillis() / 1000.0));
+                + total.toolCalls() + " tool calls (" + total.toolErrors() + " failed),"
+                + " " + format("%.1f s", total.elapsed().toMillis() / 1000.0));
     }
 
     /** Provider errors can be whole web pages; {@code report.json} has the full text. */

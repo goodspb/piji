@@ -32,7 +32,7 @@ class ReportTest {
     private static RunRecord record(long tokens, @Nullable Double cost, int turns) {
         var usage = new Usage(tokens, 0, 0, 0, tokens, new UsageCost(cost == null ? 0 : cost, 0, 0, 0,
                 cost == null ? 0 : cost));
-        return new RunRecord(StopReason.STOP, null, "", turns, 1, usage, cost != null, Duration.ofSeconds(2));
+        return new RunRecord(StopReason.STOP, null, "", turns, 1, 0, usage, cost != null, Duration.ofSeconds(2));
     }
 
     private static Observation scored(PlannedRun run, double score) {
@@ -181,6 +181,7 @@ class ReportTest {
         assertThat(total.errored()).isEqualTo(1);
         assertThat(total.usage().totalTokens()).isEqualTo(150);
         assertThat(total.turns()).isEqualTo(3);
+        assertThat(total.toolCalls()).isEqualTo(2);
         assertThat(total.elapsed()).isEqualTo(Duration.ofSeconds(4));
     }
 

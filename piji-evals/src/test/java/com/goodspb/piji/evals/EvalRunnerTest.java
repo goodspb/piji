@@ -146,6 +146,20 @@ class EvalRunnerTest {
     }
 
     @Test
+    void aVariantCanChangeTheToolsAndFailedCallsAreCounted() throws Exception {
+        faux.enqueue(write("hello.txt", "hi"), FauxProvider.text("ok"));
+        faux.enqueue(write("hello.txt", "hi"), FauxProvider.text("ok"));
+        var experiment = experiment(evalCase(HELLO), Variant.withTools("no-write",
+                tools -> tools.stream().filter(tool -> !tool.name().equals("write")).toList()), 1);
+
+        var observations = run(experiment, results(experiment));
+
+        assertThat(observations).extracting(o -> o.record().toolCalls()).containsExactly(1, 1);
+        assertThat(observations).extracting(o -> o.record().toolErrors()).containsExactly(0, 1);
+        assertThat(observations.get(1).toJson().path("toolErrors").asInt()).isEqualTo(1);
+    }
+
+    @Test
     void commandsGetAnEmptyHomeAndNoSecrets() throws Exception {
         faux.enqueue(bash("echo \"$HOME\" > home.txt; ls -A \"$HOME\" >> home.txt; env > env.txt"),
                 FauxProvider.text("ok"));

@@ -39,6 +39,8 @@ final class ReportJson {
         paired(json, "passRate", result.passRate());
         paired(json, "tokens", result.tokens());
         paired(json, "turns", result.turns());
+        paired(json, "toolCalls", result.toolCalls());
+        paired(json, "toolErrors", result.toolErrors());
         paired(json, "costUsd", result.costUsd());
         ArrayNode flags = json.putArray("flags");
         result.flags().forEach(flag -> flags.add(flag.label()));
@@ -62,6 +64,7 @@ final class ReportJson {
             json.put("costUsd", total.usage().cost().total());
         }
         json.put("pricedRuns", total.pricedRuns()).put("turns", total.turns()).put("toolCalls", total.toolCalls())
+                .put("toolErrors", total.toolErrors())
                 .put("elapsedMs", total.elapsed().toMillis());
     }
 }

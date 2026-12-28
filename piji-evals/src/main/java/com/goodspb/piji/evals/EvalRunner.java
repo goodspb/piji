@@ -137,7 +137,7 @@ public final class EvalRunner {
                 .ai(ai)
                 .apiKeys(apiKeys)
                 .cwd(sandbox.workdir())
-                .tools(CodingTools.defaults(sandbox.shell()))
+                .tools(variant.tools().apply(CodingTools.defaults(sandbox.shell())))
                 .thinking(model.reasoning() ? ThinkingLevel.MEDIUM : ThinkingLevel.OFF)
                 .contextFiles(ContextFiles.load(sandbox.workdir(), sandbox.home().resolve(".piji"), warning -> { }));
         return variant.configure().apply(base).sessionManager(sessions).build();

@@ -47,7 +47,8 @@ public record Observation(PlannedRun run, @Nullable Grade grade, @Nullable Strin
         if (record.errorMessage() != null) {
             json.put("errorMessage", record.errorMessage());
         }
-        json.put("turns", record.turns()).put("toolCalls", record.toolCalls());
+        json.put("turns", record.turns()).put("toolCalls", record.toolCalls())
+                .put("toolErrors", record.toolErrors());
         json.set("tokens", tokens(record.usage()));
         if (record.priced()) {
             json.put("costUsd", record.usage().cost().total());

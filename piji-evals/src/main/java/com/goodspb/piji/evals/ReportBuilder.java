@@ -107,6 +107,8 @@ final class ReportBuilder {
         return new Report.Comparison(planned, pairs.size(), passRate,
                 sum(pairs, o -> o.record().usage().totalTokens()),
                 sum(pairs, o -> o.record().turns()),
+                sum(pairs, o -> o.record().toolCalls()),
+                sum(pairs, o -> o.record().toolErrors()),
                 // Both sides use the same model, so either both have a cost or neither has.
                 sum(pairs.stream().filter(pair -> pair.control().record().priced()).toList(),
                         o -> o.record().usage().cost().total()),
@@ -175,6 +177,7 @@ final class ReportBuilder {
                 records.stream().map(RunRecord::usage).reduce(Usage.EMPTY, Usage::plus),
                 records.stream().mapToInt(RunRecord::turns).sum(),
                 records.stream().mapToInt(RunRecord::toolCalls).sum(),
+                records.stream().mapToInt(RunRecord::toolErrors).sum(),
                 records.stream().map(RunRecord::elapsed).reduce(Duration.ZERO, Duration::plus));
     }
 }
