@@ -41,6 +41,7 @@ graalvmNative {
         imageName = "piji"
         mainClass = "com.goodspb.piji.cli.Main"
         buildArgs.add("--enable-url-protocols=https")
+        buildArgs.addAll(excludeSdkReflectConfigs)
         javaLauncher = javaToolchains.launcherFor {
             languageVersion = JavaLanguageVersion.of(libs.versions.java.get().toInt())
             nativeImageCapable = true
