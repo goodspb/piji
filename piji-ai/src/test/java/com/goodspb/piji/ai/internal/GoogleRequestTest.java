@@ -25,10 +25,18 @@ import com.goodspb.piji.ai.ToolResultMessage;
 import com.goodspb.piji.ai.Usage;
 import com.goodspb.piji.ai.UserContent;
 import com.goodspb.piji.ai.UserMessage;
+import com.google.genai.Client;
+import com.google.genai.types.ClientOptions;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import okhttp3.OkHttpClient;
+import okhttp3.Protocol;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+import okio.Buffer;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.node.ObjectNode;
@@ -62,7 +70,23 @@ class GoogleRequestTest {
     }
 
     static ObjectNode build(Model model, List<? extends Message> messages, StreamOptions options) {
-        return GoogleRequest.build(model, new Context(List.copyOf(messages)), options);
+        return wire(model, new Context(List.copyOf(messages)), options);
+    }
+
+    /** The JSON that the SDK sends for a request. */
+    static ObjectNode wire(Model model, Context context, StreamOptions options) {
+        var body = GoogleRequest.build(model, context, options);
+        var sent = new Buffer();
+        var http = new OkHttpClient.Builder().addInterceptor(chain -> {
+            Objects.requireNonNull(chain.request().body()).writeTo(sent);
+            return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("")
+                    .body(ResponseBody.create("", null)).build();
+        }).build();
+        try (var sdk = Client.builder().apiKey("k").vertexAI(false)
+                        .clientOptions(ClientOptions.builder().customHttpClient(http).build()).build()) {
+            sdk.models.generateContentStream(model.id(), body.contents(), body.config()).close();
+            return (ObjectNode) Json.MAPPER.readTree(sent.readUtf8());
+        }
     }
 
     @Nested
@@ -73,12 +97,12 @@ class GoogleRequestTest {
             var body = build(PLAIN, List.of(UserMessage.of("Hi")));
 
             assertThat(body).isEqualTo(json("""
-                    {"contents":[{"role":"user","parts":[{"text":"Hi"}]}]}"""));
+                    {"contents":[{"role":"user","parts":[{"text":"Hi"}]}],"generationConfig":{}}"""));
         }
 
         @Test
         void systemPromptAndToolsAreTopLevel() {
-            var body = GoogleRequest.build(PLAIN,
+            var body = wire(PLAIN,
                     Context.of("Be brief.", List.of(tool("read")), List.of(UserMessage.of("Hi"))),
                     StreamOptions.defaults());
 
@@ -152,7 +176,7 @@ class GoogleRequestTest {
 
             assertThat(off.at("/generationConfig/thinkingConfig")).isEqualTo(json("""
                     {"thinkingBudget":0}"""));
-            assertThat(plain.has("generationConfig")).isFalse();
+            assertThat(plain.get("generationConfig")).isEmpty();
         }
 
         @Test
@@ -162,7 +186,7 @@ class GoogleRequestTest {
                        "mode":{"const":"fast"},
                        "const":{"type":"string"},
                        "list":{"type":"array","items":{"anyOf":[{"const":1},{"const":true}]}}}}""");
-            var body = GoogleRequest.build(PLAIN,
+            var body = wire(PLAIN,
                     Context.of(null, List.of(new Tool("pick", "Pick", schema)), List.of(UserMessage.of("Hi"))),
                     StreamOptions.defaults());
 
@@ -289,5 +313,16 @@ class GoogleRequestTest {
                     {"functionCall":{"name":"read","args":{},"id":"call_1_fc_1"}}"""));
             assertThat(body.at("/contents/2/parts/0/functionResponse/id").asString()).isEqualTo("call_1_fc_1");
         }
+    }
+
+    @Test
+    void toolArgumentsAreReplayedUnchanged() {
+        var arguments = json("""
+                {"big":12345678901234567890,"fraction":0.1,"nothing":null,"nested":{"list":[1,null,{}]}}""");
+        var turn = from(GEMINI_4, new ToolCall("c1", "read", arguments, null));
+
+        var body = build(GEMINI_4, List.of(UserMessage.of("Go"), turn, result("c1", false, new TextContent("x"))));
+
+        assertThat(body.at("/contents/1/parts/0/functionCall/args")).isEqualTo(arguments);
     }
 }

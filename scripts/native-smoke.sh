@@ -26,6 +26,7 @@ limit() {
 
 run() {
     FAUX_API_KEY=x SMOKE_ANTHROPIC_API_KEY=x SMOKE_COMPLETIONS_API_KEY=x SMOKE_RESPONSES_API_KEY=x \
+        SMOKE_GOOGLE_API_KEY=x \
         limit "$bin" "-Duser.home=$work/home" "$@" </dev/null
 }
 
@@ -107,10 +108,11 @@ if command -v python3 >/dev/null 2>&1; then
 {"providers": {
   "smoke-anthropic": {"baseUrl": "$base", "api": "anthropic-messages", "models": [{"id": "m", $model}]},
   "smoke-completions": {"baseUrl": "$base/v1", "api": "openai-completions", "models": [{"id": "m", $model}]},
-  "smoke-responses": {"baseUrl": "$base/v1", "api": "openai-responses", "models": [{"id": "m", $model}]}
+  "smoke-responses": {"baseUrl": "$base/v1", "api": "openai-responses", "models": [{"id": "m", $model}]},
+  "smoke-google": {"baseUrl": "$base/v1beta", "api": "google-generative-ai", "models": [{"id": "m", $model}]}
 }}
 EOF
-    for api in anthropic completions responses; do
+    for api in anthropic completions responses google; do
         reply=$(run -p --no-session --thinking high --model "smoke-$api/m" "hi" 2>"$work/err") || true
         [ "$reply" = "Tool ran." ] || fail "the $api API printed '$reply': $(cat "$work/err")"
         refused=$(run -p --no-session --model "smoke-$api/m" "please fail" 2>&1) || true

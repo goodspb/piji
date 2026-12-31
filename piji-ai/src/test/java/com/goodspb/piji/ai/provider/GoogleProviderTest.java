@@ -6,6 +6,7 @@ import com.goodspb.piji.ai.Api;
 import com.goodspb.piji.ai.AssistantEvent;
 import com.goodspb.piji.ai.AssistantEventStream;
 import com.goodspb.piji.ai.AssistantMessage;
+import com.goodspb.piji.ai.CancellationToken;
 import com.goodspb.piji.ai.Context;
 import com.goodspb.piji.ai.InputType;
 import com.goodspb.piji.ai.Model;
@@ -26,6 +27,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -46,8 +48,12 @@ class GoogleProviderTest {
     void setUp() throws IOException {
         server = new FakeServer("google");
         provider = new GoogleProvider(CLIENT, name -> null);
-        model = new Model("gemini-4-test", "Test", "google", Api.GOOGLE_GENERATIVE_AI, server.baseUrl() + "/v1beta",
-                true, Set.of(InputType.TEXT, InputType.IMAGE), 1_048_576, 32_768, PRICES, Map.of(),
+        model = model(server.baseUrl() + "/v1beta");
+    }
+
+    private static Model model(String baseUrl) {
+        return new Model("gemini-4-test", "Test", "google", Api.GOOGLE_GENERATIVE_AI, baseUrl, true,
+                Set.of(InputType.TEXT, InputType.IMAGE), 1_048_576, 32_768, PRICES, Map.of(),
                 ModelCompat.DEFAULT, List.of(ThinkingLevel.LOW, ThinkingLevel.MEDIUM, ThinkingLevel.HIGH));
     }
 
@@ -170,9 +176,97 @@ class GoogleProviderTest {
     }
 
     @Test
-    void urlHelper() {
-        assertThat(GoogleProvider.streamUri("https://generativelanguage.googleapis.com/v1beta/", "gemini-4-argon"))
-                .hasToString("https://generativelanguage.googleapis.com/v1beta/models/gemini-4-argon"
-                        + ":streamGenerateContent?alt=sse");
+    void aTrailingSlashInTheBaseUrlIsDropped() {
+        server.fixture("thinking-tool-call.sse");
+
+        provider.stream(model(server.baseUrl() + "/v1beta/"), hello(), options()).result();
+
+        assertThat(server.lastRequest().path()).isEqualTo(
+                "/v1beta/models/gemini-4-test:streamGenerateContent?alt=sse");
+    }
+
+    @Test
+    void ownHeadersReplaceTheDefaults() {
+        server.fixture("thinking-tool-call.sse");
+        var options = options().withHeaders(Map.of("X-Goog-Api-Key", "other", "x-extra", "1"));
+
+        provider.stream(model, hello(), options).result();
+
+        assertThat(server.lastRequest().header("x-goog-api-key")).isEqualTo("other");
+        assertThat(server.lastRequest().header("x-extra")).isEqualTo("1");
+    }
+
+    @Test
+    void anErrorInTheStreamEndsIt() {
+        server.status(200, """
+                data: {"candidates":[{"content":{"parts":[{"text":"Hi"}]}}]}
+
+                data: {"error":{"code":503,"message":"The model is overloaded.","status":"UNAVAILABLE"}}
+
+                """, Map.of("content-type", "text/event-stream"));
+
+        var message = provider.stream(model, hello(), options()).result();
+
+        assertThat(message.text()).isEqualTo("Hi");
+        assertThat(message.errorMessage()).isEqualTo("Google API error 503 UNAVAILABLE: The model is overloaded.");
+    }
+
+    @Test
+    void anUnreadableChunkIsAnError() {
+        server.status(200, "data: {oops\n\n", Map.of("content-type", "text/event-stream"));
+
+        var message = provider.stream(model, hello(), options()).result();
+
+        assertThat(message.errorMessage()).startsWith("Could not read the Google response: ");
+    }
+
+    @Test
+    void stoppingEarlySendsNoFurtherRequest() {
+        server.status(200, """
+                data: {"candidates":[{"content":{"parts":[{"text":"Hi"}]},"finishReason":"CONTINUATION",                "continuationToken":"dG9r"}]}
+
+                """, Map.of("content-type", "text/event-stream"));
+
+        var message = provider.stream(model, hello(), options()).result();
+
+        assertThat(message.stopReason()).isEqualTo(StopReason.LENGTH);
+        assertThat(server.requests()).hasSize(1);
+    }
+
+    @Test
+    void anErrorEndsTheStream() {
+        var broken = new GoogleProvider(CLIENT, name -> {
+            throw new AssertionError("broken setup");
+        });
+
+        var message = broken.stream(model, hello(), StreamOptions.defaults()).result();
+
+        assertThat(message.stopReason()).isEqualTo(StopReason.ERROR);
+        assertThat(message.errorMessage()).contains("broken setup");
+    }
+
+    @Test
+    void cancellingMidStreamAborts() {
+        var release = new CountDownLatch(1);
+        server.stalled("""
+                data: {"candidates":[{"content":{"parts":[{"text":"Hel"}]}}]}
+
+                """, release);
+        var cancel = CancellationToken.create();
+        var events = new ArrayList<AssistantEvent>();
+
+        try (var stream = provider.stream(model, hello(), options().withCancel(cancel))) {
+            for (AssistantEvent event : stream) {
+                events.add(event);
+                if (event instanceof AssistantEvent.TextDelta) {
+                    cancel.cancel();
+                }
+            }
+        } finally {
+            release.countDown();
+        }
+
+        assertThat(events.getLast().partial().stopReason()).isEqualTo(StopReason.ABORTED);
+        assertThat(events.getLast().partial().text()).isEqualTo("Hel");
     }
 }

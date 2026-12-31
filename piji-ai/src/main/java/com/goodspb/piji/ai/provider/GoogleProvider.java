@@ -8,20 +8,13 @@ import com.goodspb.piji.ai.Context;
 import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.StreamOptions;
 import com.goodspb.piji.ai.internal.ApiKeys;
-import com.goodspb.piji.ai.internal.GoogleEvents;
 import com.goodspb.piji.ai.internal.GoogleRequest;
+import com.goodspb.piji.ai.internal.GoogleRunner;
 import com.goodspb.piji.ai.internal.Http;
-import com.goodspb.piji.ai.internal.Json;
 import com.goodspb.piji.ai.internal.ProviderException;
-import com.goodspb.piji.ai.internal.SseRunner;
-import java.net.URI;
-import java.net.URLEncoder;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.nio.charset.StandardCharsets;
-import java.util.List;
-import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
@@ -70,36 +63,23 @@ public final class GoogleProvider implements ApiProvider {
         var stream = new AssistantStream(model, options.cancel());
         Thread.ofVirtual()
                 .name("piji-google-" + THREADS.incrementAndGet())
-                .start(() -> SseRunner.run(
+                .start(() -> GoogleRunner.run(
                         stream,
                         client == null ? Http.sharedClient() : client,
-                        () -> request(model, context, options),
-                        "Google",
+                        model,
                         options.retry(),
-                        out -> new GoogleEvents(out, model)));
+                        () -> request(model, context, options)));
         return stream;
     }
 
-    private HttpRequest request(Model model, Context context, StreamOptions options) {
+    private GoogleRunner.Request request(Model model, Context context, StreamOptions options) {
         String apiKey = ApiKeys.find(options.apiKey(), model.provider(), env);
         if (apiKey == null) {
             throw new ProviderException(ApiKeys.missing("Google", model.provider()));
         }
-        var body = GoogleRequest.build(model, context, options);
-        var builder = HttpRequest.newBuilder(streamUri(model.baseUrl(), model.id()))
-                .header("content-type", "application/json")
-                .header("accept", "text/event-stream")
-                .header("x-goog-api-key", apiKey);
-        for (Map<String, String> headers : List.of(model.headers(), options.headers())) {
-            headers.forEach(builder::setHeader);
-        }
-        return builder.POST(HttpRequest.BodyPublishers.ofString(Json.MAPPER.writeValueAsString(body))).build();
-    }
-
-    /** The base URL includes the version path, as in {@code https://generativelanguage.googleapis.com/v1beta}. */
-    static URI streamUri(String baseUrl, String modelId) {
-        String base = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
-        String id = URLEncoder.encode(modelId, StandardCharsets.UTF_8).replace("+", "%20");
-        return URI.create(base + "/models/" + id + ":streamGenerateContent?alt=sse");
+        var headers = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
+        headers.putAll(model.headers());
+        headers.putAll(options.headers());
+        return new GoogleRunner.Request(apiKey, headers, GoogleRequest.build(model, context, options));
     }
 }

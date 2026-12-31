@@ -70,7 +70,7 @@ public final class OpenAiRunner {
             var request = params.get();
             try (HttpResponse response = sdk.chat().completions().withRawResponse().createStreaming(request);
                     var sse = new SseReader(response.body())) {
-                read(stream, () -> {
+                SdkStreams.read(stream, () -> {
                     var events = new OpenAiEvents(stream, model);
                     SseReader.SseEvent event;
                     while ((event = sse.next()) != null && events.accept(event)) {
@@ -100,7 +100,7 @@ public final class OpenAiRunner {
         run(stream, client, model, retry, RESPONSES, sdk -> {
             var request = params.get();
             try (StreamResponse<ResponseStreamEvent> response = sdk.responses().createStreaming(request)) {
-                read(stream, () -> {
+                SdkStreams.read(stream, () -> {
                     var events = new ResponsesEvents(stream, model);
                     var iterator = response.stream().iterator();
                     while (!stream.isCancelled() && iterator.hasNext()) {
@@ -119,7 +119,7 @@ public final class OpenAiRunner {
             exchange.run(BaseClient.INSTANCE.withOptions(
                     options -> options.httpClient(transport).baseUrl(model.baseUrl())));
         } catch (ProviderException e) {
-            fail(stream, name, e);
+            SdkStreams.fail(stream, name, e);
         } catch (OpenAIIoException e) {
             Throwable cause = Objects.requireNonNullElse(e.getCause(), e);
             if (cause instanceof InterruptedException) {
@@ -128,7 +128,7 @@ public final class OpenAiRunner {
                 stream.fail(cause);
             }
         } catch (OpenAIException e) {
-            fail(stream, name, new ProviderException("Could not read the " + name + " response: " + e.getMessage()));
+            SdkStreams.fail(stream, name, new ProviderException("Could not read the " + name + " response: " + e.getMessage()));
         } catch (Throwable e) {
             // Errors too: the SDK throws them when a dependency or, in a native image, reflection metadata is
             // missing, and a stream that nobody ends blocks its reader forever.
@@ -136,35 +136,6 @@ public final class OpenAiRunner {
         } finally {
             // A cancel that interrupted this thread after the last read must not leak further.
             Thread.interrupted();
-        }
-    }
-
-    /** Reads events until the response ends, and returns what ends the stream. */
-    private interface Reading {
-        Runnable run() throws IOException;
-    }
-
-    private static void read(AssistantStream stream, Reading reading) throws IOException {
-        Thread reader = Thread.currentThread();
-        // Interrupting the reader unblocks a pending read; the caller closes the body.
-        var registration = stream.cancellation().onCancel(reader::interrupt);
-        try {
-            Runnable finish = reading.run();
-            if (stream.isCancelled()) {
-                stream.error(StopReason.ABORTED, "Request was aborted");
-            } else {
-                finish.run();
-            }
-        } finally {
-            registration.close();
-        }
-    }
-
-    private static void fail(AssistantStream stream, String name, ProviderException e) {
-        if (stream.isCancelled()) {
-            stream.fail(e);
-        } else {
-            stream.error(StopReason.ERROR, Objects.requireNonNullElse(e.getMessage(), name + " request failed"));
         }
     }
 }

@@ -5,6 +5,7 @@ import org.gradle.api.GradleException
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.ListProperty
+import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Classpath
@@ -26,6 +27,7 @@ import java.util.zip.ZipFile
 val excludeSdkReflectConfigs = listOf(
     "--exclude-config", "anthropic-java-core.*[.]jar", "anthropic-java-core/reflect-config[.]json",
     "--exclude-config", "openai-java-core.*[.]jar", "native-image/reflect-config[.]json",
+    "--exclude-config", "google-genai.*[.]jar", "reflect-config[.]json",
 )
 
 private const val JACKSON_ANNOTATIONS = "com.fasterxml.jackson.annotation."
@@ -33,7 +35,7 @@ private const val JACKSON_ANNOTATIONS = "com.fasterxml.jackson.annotation."
 /**
  * Writes the part of the model SDKs' native-image reflection configs that piji uses.
  *
- * The SDKs register every type of every API they cover, about 25,000, and native-image compiles all of them into the
+ * The SDKs register every type of every API they cover, more than 25,000, and native-image compiles all of them into the
  * binary. This keeps the types reachable from [roots], the request and response types piji uses, together with the
  * SDKs' shared classes. The SDKs' own configs must then be left out with `--exclude-config`.
  */
@@ -54,6 +56,10 @@ abstract class SdkReflectConfig : DefaultTask() {
     /** Prefixes of the entries to keep whether or not a root reaches them. */
     @get:Input
     abstract val keep: ListProperty<String>
+
+    /** Methods that an SDK looks up by name, by the binary name of their class. */
+    @get:Input
+    abstract val namedMethods: MapProperty<String, List<String>>
 
     /** Path of the config inside [outputDirectory]. */
     @get:Input
@@ -80,7 +86,7 @@ abstract class SdkReflectConfig : DefaultTask() {
                     keep.get().any(name::startsWith) -> entry
                     else -> null
                 }
-            }
+            } + namedMethods.get().map { (name, methods) -> namedMethodsEntry(loader, name, methods) }
         }
         val file = outputDirectory.file(configPath).get().asFile
         file.parentFile.mkdirs()
@@ -103,6 +109,18 @@ abstract class SdkReflectConfig : DefaultTask() {
                 )
             }
         return entry + ("methods" to (listed + annotated).distinct())
+    }
+
+    private fun namedMethodsEntry(loader: ClassLoader, name: String, methods: List<String>): Map<String, Any> {
+        val declared = Class.forName(name, false, loader).declaredMethods
+        return mapOf(
+            "name" to name,
+            "methods" to methods.flatMap { method ->
+                declared.filter { it.name == method }
+                    .ifEmpty { throw GradleException("$name has no method $method") }
+                    .map { mapOf("name" to method, "parameterTypes" to it.parameterTypes.map { type -> type.typeName }) }
+            },
+        )
     }
 
     /** Follows fields, constructor parameters, nested types and superclasses from the roots. */
@@ -130,12 +148,25 @@ abstract class SdkReflectConfig : DefaultTask() {
             val type = todo.removeFirst()
             type.declaredFields.forEach { add(it.genericType) }
             type.declaredConstructors.forEach { constructor -> constructor.genericParameterTypes.forEach(::add) }
-            // Jackson uses neither builders nor visitors.
-            type.declaredClasses.filter { it.simpleName !in setOf("Builder", "Visitor") }.forEach(::add)
             add(type.superclass)
+            val generated = autoValueClass(type)
+            if (generated != null) {
+                // The generated class has the fields, and Jackson creates it through the builders.
+                (type.declaredClasses + generated + generated.declaredClasses).forEach(::add)
+            } else {
+                // Jackson uses neither builders nor visitors.
+                type.declaredClasses.filter { it.simpleName !in setOf("Builder", "Visitor") }.forEach(::add)
+            }
         }
         // Kotlin's reflection finds a nested class through the classes around it, so those are needed as well.
         return seen.flatMapTo(mutableSetOf()) { type -> generateSequence(type) { it.declaringClass } }
+    }
+
+    /** The implementation that AutoValue generated for an abstract type of the Google SDK, if there is one. */
+    private fun autoValueClass(type: Class<*>): Class<*>? = try {
+        Class.forName("${type.packageName}.AutoValue_${type.simpleName}", false, type.classLoader)
+    } catch (_: ClassNotFoundException) {
+        null
     }
 
     private fun sdkEntries(): List<Map<*, *>> = classpath.files.filter { it.name.endsWith(".jar") }.flatMap { jar ->

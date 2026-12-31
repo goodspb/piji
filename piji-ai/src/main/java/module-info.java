@@ -10,6 +10,10 @@ module com.goodspb.piji.ai {
     requires com.anthropic.core;
     requires openai.java.core;
     requires openai.java.runtime;
+    requires com.google.genai;
+    // The Google SDK takes its transport as an OkHttp interceptor.
+    requires okhttp3;
+    requires okio;
     // Nullness annotations appear in the public API: visible to dependents at compile time, absent at run time.
     requires static transitive org.jspecify;
 

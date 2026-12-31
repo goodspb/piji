@@ -58,6 +58,11 @@ APIS = {
             {"type": "response.completed", "response": {"status": "completed"}},
         ),
     ),
+    "/v1beta/models/m:streamGenerateContent?alt=sse": (
+        "google/thinking-tool-call.sse",
+        ["thought", "functionCall", "functionResponse", "Q2lRQmZ3PT0=", "parametersJsonSchema"],
+        sse({"candidates": [{"content": {"role": "model", "parts": [{"text": "Tool ran."}]}, "finishReason": "STOP"}]}),
+    ),
 }
 
 
@@ -69,7 +74,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         first, replayed, last = APIS[self.path]
         if "please fail" in body:
             self.reply(400, "application/json", b'{"error":{"type":"invalid_request_error","message":"bad"}}')
-        elif not any(result in body for result in ('"tool_result"', '"tool_call_id"', '"function_call_output"')):
+        elif not any(result in body for result in ('"tool_result"', '"tool_call_id"', '"function_call_output"', '"functionResponse"')):
             self.reply(200, "text/event-stream", (fixtures / first).read_bytes())
         else:
             missing = [text for text in replayed if f'"{text}"' not in body]

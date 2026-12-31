@@ -12,7 +12,7 @@ import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.ai.ThinkingContent;
 import com.goodspb.piji.ai.ToolCall;
-import com.goodspb.piji.ai.internal.SseReader.SseEvent;
+import com.google.genai.types.GenerateContentResponse;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -24,7 +24,7 @@ class GoogleEventsTest {
 
     private void feed(String... data) {
         for (String item : data) {
-            events.accept(new SseEvent(null, item.replace("\n", "")));
+            events.accept(GenerateContentResponse.fromJson(item));
         }
     }
 
@@ -151,10 +151,19 @@ class GoogleEventsTest {
     }
 
     @Test
-    void anErrorChunkFails() {
-        assertThatThrownBy(() -> feed("""
-                {"error":{"code":503,"message":"The model is overloaded.","status":"UNAVAILABLE"}}"""))
-                .isInstanceOf(ProviderException.class)
-                .hasMessage("Google API error 503 UNAVAILABLE: The model is overloaded.");
+    void argumentsKeepNullsAndNumbers() {
+        var message = run(
+                parts("{\"functionCall\":{\"name\":\"f\",\"args\":{\"a\":null,\"b\":12345678901,\"c\":0.1}}}"),
+                "{\"candidates\":[{\"finishReason\":\"STOP\"}]}");
+
+        assertThat(message.toolCalls().getFirst().arguments())
+                .isEqualTo(json("{\"a\":null,\"b\":12345678901,\"c\":0.1}"));
+    }
+
+    @Test
+    void anUnknownFinishReasonIsReportedAsSent() {
+        var message = run("{\"candidates\":[{\"finishReason\":\"SOMETHING_NEW\"}]}");
+
+        assertThat(message.errorMessage()).isEqualTo("Provider stopped with: SOMETHING_NEW");
     }
 }

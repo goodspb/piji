@@ -17,7 +17,18 @@ import com.goodspb.piji.ai.ToolResultMessage;
 import com.goodspb.piji.ai.Transcripts;
 import com.goodspb.piji.ai.UserContent;
 import com.goodspb.piji.ai.UserMessage;
+import com.google.genai.types.Blob;
+import com.google.genai.types.Content;
+import com.google.genai.types.FunctionCall;
+import com.google.genai.types.FunctionDeclaration;
+import com.google.genai.types.FunctionResponse;
+import com.google.genai.types.FunctionResponseBlob;
+import com.google.genai.types.FunctionResponsePart;
+import com.google.genai.types.GenerateContentConfig;
+import com.google.genai.types.Part;
+import com.google.genai.types.ThinkingConfig;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -29,7 +40,7 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Builds the body of a Gemini {@code streamGenerateContent} request, following pi's
+ * Builds the SDK parameters of a Gemini {@code streamGenerateContent} request, following pi's
  * {@code google-generative-ai.ts} and {@code google-shared.ts}.
  *
  * <p>The model id goes in the URL, not the body. The leading system prompt is sent as
@@ -72,52 +83,58 @@ public final class GoogleRequest {
     private GoogleRequest() {}
 
     /**
-     * Builds the request body.
+     * What to send, as the SDK takes it.
+     *
+     * @param contents the conversation
+     * @param config the system prompt, the tools and the generation settings
+     */
+    public record Body(List<Content> contents, GenerateContentConfig config) {}
+
+    /** A turn under construction: later messages can add parts to it. */
+    private record Turn(String role, List<Part> parts) {
+
+        Content toContent() {
+            return Content.builder().role(role).parts(parts).build();
+        }
+    }
+
+    /**
+     * Builds the request parameters.
      *
      * @param model the target model
      * @param context the transcript
      * @param options the request options
-     * @return the JSON body
+     * @return the SDK parameters
      */
-    public static ObjectNode build(Model model, Context context, StreamOptions options) {
+    public static Body build(Model model, Context context, StreamOptions options) {
         List<Message> collapsed = Transcripts.collapse(context).messages();
         List<Message> messages = MessageTransform.apply(
                 collapsed, model, (id, source) -> normalizeToolCallId(id, model));
 
-        ObjectNode body = Json.MAPPER.createObjectNode();
-        body.set("contents", convertMessages(model, messages));
+        // Otherwise the SDK sends further requests by itself when the model stops early.
+        var config = GenerateContentConfig.builder().automaticContinuation(false);
         if (!messages.isEmpty() && messages.getFirst() instanceof SystemMessage system) {
             String text = Transcripts.systemText(system);
             if (!text.isEmpty()) {
-                body.putObject("systemInstruction").putArray("parts").addObject()
-                        .put("text", Text.sanitizeSurrogates(text));
+                config.systemInstruction(Content.builder().parts(textPart(text)).build());
             }
         }
         List<Tool> tools = Transcripts.currentTools(collapsed);
         if (!tools.isEmpty()) {
-            body.set("tools", convertTools(tools));
+            config.tools(convertTools(tools));
         }
-        ObjectNode config = generationConfig(model, options);
-        if (!config.isEmpty()) {
-            body.set("generationConfig", config);
-        }
-        return body;
-    }
-
-    private static ObjectNode generationConfig(Model model, StreamOptions options) {
-        ObjectNode config = Json.MAPPER.createObjectNode();
         Double temperature = options.temperature();
         if (temperature != null) {
-            config.put("temperature", temperature);
+            config.temperature(temperature.floatValue());
         }
         Integer maxTokens = options.maxTokens();
         if (maxTokens != null) {
-            config.put("maxOutputTokens", maxTokens);
+            config.maxOutputTokens(maxTokens);
         }
         if (model.reasoning()) {
-            config.set("thinkingConfig", thinkingConfig(model, options.thinking()));
+            config.thinkingConfig(thinkingConfig(model, options.thinking()));
         }
-        return config;
+        return new Body(convertMessages(model, messages), config.build());
     }
 
     // ---- thinking ------------------------------------------------------------------------------------
@@ -127,20 +144,18 @@ public final class GoogleRequest {
      * its lowest level instead of off, as in pi. Newer models take a thinking level, Gemini 2.5 a token
      * budget, and off is a zero budget.
      */
-    private static ObjectNode thinkingConfig(Model model, ThinkingLevel requested) {
+    private static ThinkingConfig thinkingConfig(Model model, ThinkingLevel requested) {
         ThinkingLevel level = model.clampThinking(requested);
-        ObjectNode config = Json.MAPPER.createObjectNode();
         if (level == ThinkingLevel.OFF) {
-            config.put("thinkingBudget", 0);
-            return config;
+            return ThinkingConfig.builder().thinkingBudget(0).build();
         }
-        config.put("includeThoughts", true);
+        var config = ThinkingConfig.builder().includeThoughts(true);
         if (usesThinkingLevel(model.id())) {
-            config.put("thinkingLevel", thinkingLevel(level));
+            config.thinkingLevel(thinkingLevel(level));
         } else {
-            config.put("thinkingBudget", thinkingBudget(model.id(), level));
+            config.thinkingBudget(thinkingBudget(model.id(), level));
         }
-        return config;
+        return config.build();
     }
 
     /** Whether the model takes {@code thinkingLevel} rather than {@code thinkingBudget}. */
@@ -211,24 +226,24 @@ public final class GoogleRequest {
 
     // ---- messages ------------------------------------------------------------------------------------
 
-    private static ArrayNode convertMessages(Model model, List<Message> messages) {
-        ArrayNode contents = Json.MAPPER.createArrayNode();
+    private static List<Content> convertMessages(Model model, List<Message> messages) {
+        var turns = new ArrayList<Turn>();
         for (Message message : messages) {
             switch (message) {
                 case SystemMessage system -> { }
-                case UserMessage user -> convertUser(user, contents);
-                case AssistantMessage assistant -> convertAssistant(model, assistant, contents);
-                case ToolResultMessage result -> convertToolResult(model, result, contents);
+                case UserMessage user -> convertUser(user, turns);
+                case AssistantMessage assistant -> convertAssistant(model, assistant, turns);
+                case ToolResultMessage result -> convertToolResult(model, result, turns);
             }
         }
-        return contents;
+        return turns.stream().map(Turn::toContent).toList();
     }
 
-    private static void convertUser(UserMessage user, ArrayNode contents) {
+    private static void convertUser(UserMessage user, List<Turn> turns) {
         if (user.content().isEmpty()) {
             return;
         }
-        ArrayNode parts = turn(contents, "user");
+        List<Part> parts = turn(turns, "user");
         for (UserContent block : user.content()) {
             parts.add(switch (block) {
                 case TextContent text -> textPart(text.text());
@@ -241,39 +256,41 @@ public final class GoogleRequest {
      * Each block becomes one part, with its signature on that same part. Empty text and thinking are kept
      * only when they carry a signature: Gemini can sign a part with no visible text and needs it back.
      */
-    private static void convertAssistant(Model model, AssistantMessage assistant, ArrayNode contents) {
+    private static void convertAssistant(Model model, AssistantMessage assistant, List<Turn> turns) {
         boolean sameModel = assistant.provider().equals(model.provider()) && assistant.model().equals(model.id());
-        var parts = new ArrayList<ObjectNode>();
+        var parts = new ArrayList<Part>();
         for (AssistantContent block : assistant.content()) {
             switch (block) {
                 case TextContent text -> {
                     String signature = signature(sameModel, text.signature());
                     if (!text.text().isBlank() || signature != null) {
-                        parts.add(signed(textPart(text.text()), signature));
+                        parts.add(signed(
+                                Part.builder().text(Text.sanitizeSurrogates(text.text())), signature));
                     }
                 }
                 case ThinkingContent thinking -> {
                     String signature = signature(sameModel, thinking.signature());
                     if (!thinking.redacted() && (!thinking.thinking().isBlank() || signature != null)) {
-                        ObjectNode part = Json.MAPPER.createObjectNode().put("thought", true)
-                                .put("text", Text.sanitizeSurrogates(thinking.thinking()));
-                        parts.add(signed(part, signature));
+                        parts.add(signed(
+                                Part.builder().thought(true).text(Text.sanitizeSurrogates(thinking.thinking())),
+                                signature));
                     }
                 }
                 case ToolCall call -> {
-                    ObjectNode part = Json.MAPPER.createObjectNode();
-                    ObjectNode functionCall = part.putObject("functionCall");
-                    functionCall.put("name", call.name());
-                    functionCall.set("args", call.arguments());
+                    var functionCall = FunctionCall.builder()
+                            .name(call.name())
+                            .args(SdkJson.toSdkMap(call.arguments()));
                     if (requiresToolCallId(model.id())) {
-                        functionCall.put("id", call.id());
+                        functionCall.id(call.id());
                     }
-                    parts.add(signed(part, signature(sameModel, call.thoughtSignature())));
+                    parts.add(signed(
+                            Part.builder().functionCall(functionCall.build()),
+                            signature(sameModel, call.thoughtSignature())));
                 }
             }
         }
         if (!parts.isEmpty()) {
-            turn(contents, "model").addAll(parts);
+            turn(turns, "model").addAll(parts);
         }
     }
 
@@ -283,18 +300,23 @@ public final class GoogleRequest {
         return sameModel && valid ? signature : null;
     }
 
-    private static ObjectNode signed(ObjectNode part, @Nullable String signature) {
+    private static Part signed(Part.Builder part, @Nullable String signature) {
         if (signature != null) {
-            part.put("thoughtSignature", signature);
+            part.thoughtSignature(decode(signature));
         }
-        return part;
+        return part.build();
+    }
+
+    /** Decodes either base64 alphabet; the SDK encodes the bytes again. */
+    private static byte[] decode(String base64) {
+        return Base64.getDecoder().decode(base64.replace('-', '+').replace('_', '/'));
     }
 
     /**
      * A function response goes in a user turn, joining the previous one when that already holds function
      * responses, since every response to one model turn must be in a single user turn.
      */
-    private static void convertToolResult(Model model, ToolResultMessage result, ArrayNode contents) {
+    private static void convertToolResult(Model model, ToolResultMessage result, List<Turn> turns) {
         var texts = new ArrayList<String>();
         var images = new ArrayList<ImageContent>();
         for (UserContent block : result.content()) {
@@ -312,71 +334,67 @@ public final class GoogleRequest {
         String value = hasText ? Text.sanitizeSurrogates(text) : images.isEmpty() ? "" : IMAGE_ONLY_RESULT;
         boolean nestImages = nestsToolImages(model.id());
 
-        ObjectNode part = Json.MAPPER.createObjectNode();
-        ObjectNode response = part.putObject("functionResponse");
-        response.put("name", result.toolName());
-        response.putObject("response").put(result.isError() ? "error" : "output", value);
+        var response = FunctionResponse.builder()
+                .name(result.toolName())
+                .response(Map.of(result.isError() ? "error" : "output", value));
         if (!images.isEmpty() && nestImages) {
-            ArrayNode imageParts = response.putArray("parts");
-            images.forEach(image -> imageParts.add(inlineData(image)));
+            response.parts(images.stream().map(GoogleRequest::responseImage).toList());
         }
         if (requiresToolCallId(model.id())) {
-            response.put("id", result.toolCallId());
+            response.id(result.toolCallId());
         }
+        Part part = Part.builder().functionResponse(response.build()).build();
 
-        JsonNode last = contents.isEmpty() ? null : contents.get(contents.size() - 1);
-        if (last != null && last.path("role").asString("").equals("user") && hasFunctionResponse(last)) {
-            ((ArrayNode) last.get("parts")).add(part);
-        } else {
-            turn(contents, "user").add(part);
-        }
+        Turn last = turns.isEmpty() ? null : turns.getLast();
+        boolean joins = last != null && last.role().equals("user")
+                && last.parts().stream().anyMatch(other -> other.functionResponse().isPresent());
+        (joins ? last.parts() : turn(turns, "user")).add(part);
 
         if (!images.isEmpty() && !nestImages) {
-            ArrayNode parts = turn(contents, "user");
+            List<Part> parts = turn(turns, "user");
             parts.add(textPart(TOOL_IMAGES_TEXT));
             images.forEach(image -> parts.add(inlineData(image)));
         }
     }
 
-    private static boolean hasFunctionResponse(JsonNode content) {
-        for (JsonNode part : content.path("parts")) {
-            if (part.has("functionResponse")) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /** Appends a turn with the given role and returns its parts. */
-    private static ArrayNode turn(ArrayNode contents, String role) {
-        ObjectNode content = contents.addObject();
-        content.put("role", role);
-        return content.putArray("parts");
+    private static List<Part> turn(List<Turn> turns, String role) {
+        var turn = new Turn(role, new ArrayList<>());
+        turns.add(turn);
+        return turn.parts();
     }
 
-    private static ObjectNode textPart(String text) {
-        return Json.MAPPER.createObjectNode().put("text", Text.sanitizeSurrogates(text));
+    private static Part textPart(String text) {
+        return Part.builder().text(Text.sanitizeSurrogates(text)).build();
     }
 
-    private static ObjectNode inlineData(ImageContent image) {
-        ObjectNode part = Json.MAPPER.createObjectNode();
-        part.putObject("inlineData").put("mimeType", image.mimeType()).put("data", image.data());
-        return part;
+    private static Part inlineData(ImageContent image) {
+        return Part.builder()
+                .inlineData(Blob.builder().mimeType(image.mimeType()).data(decode(image.data())).build())
+                .build();
+    }
+
+    private static FunctionResponsePart responseImage(ImageContent image) {
+        return FunctionResponsePart.builder()
+                .inlineData(FunctionResponseBlob.builder()
+                        .mimeType(image.mimeType())
+                        .data(decode(image.data()))
+                        .build())
+                .build();
     }
 
     // ---- tools ---------------------------------------------------------------------------------------
 
     /** Declares the tools with full JSON Schema in {@code parametersJsonSchema}. */
-    private static ArrayNode convertTools(List<Tool> tools) {
-        ArrayNode out = Json.MAPPER.createArrayNode();
-        ArrayNode declarations = out.addObject().putArray("functionDeclarations");
-        for (Tool tool : tools) {
-            ObjectNode node = declarations.addObject();
-            node.put("name", tool.name());
-            node.put("description", tool.description());
-            node.set("parametersJsonSchema", constAsEnum(tool.parameters(), false));
-        }
-        return out;
+    private static com.google.genai.types.Tool convertTools(List<Tool> tools) {
+        List<FunctionDeclaration> declarations = tools.stream()
+                .map(tool -> FunctionDeclaration.builder()
+                        .name(tool.name())
+                        .description(tool.description())
+                        .parametersJsonSchema(SdkJson.toSdk(constAsEnum(tool.parameters(), false)))
+                        .build())
+                .toList();
+        return com.google.genai.types.Tool.builder().functionDeclarations(declarations).build();
     }
 
     /**
