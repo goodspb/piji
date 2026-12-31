@@ -2,6 +2,8 @@ package com.goodspb.piji.ai.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.anthropic.core.ObjectMappers;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.goodspb.piji.ai.Api;
 import com.goodspb.piji.ai.AssistantContent;
 import com.goodspb.piji.ai.AssistantMessage;
@@ -64,8 +66,26 @@ class AnthropicRequestTest {
         return new ToolResultMessage(id, "read", List.of(content), null, isError, Instant.EPOCH);
     }
 
+    /** The JSON the SDK sends for a request. */
+    static ObjectNode body(Model model, Context context, StreamOptions options) {
+        return json(sdkJson(AnthropicRequest.build(model, context, options, "key")._body()));
+    }
+
+    static String sdkJson(Object value) {
+        try {
+            return ObjectMappers.jsonMapper().writeValueAsString(value);
+        } catch (JsonProcessingException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    static List<String> betas(StreamOptions options, Model model) {
+        return AnthropicRequest.build(model, new Context(List.of(UserMessage.of("Hi"))), options, "key")
+                ._headers().values("anthropic-beta");
+    }
+
     static ObjectNode build(List<? extends Message> messages) {
-        return AnthropicRequest.build(MODEL, new Context(List.copyOf(messages)), OPTIONS);
+        return body(MODEL, new Context(List.copyOf(messages)), OPTIONS);
     }
 
     @Nested
@@ -73,7 +93,7 @@ class AnthropicRequestTest {
 
         @Test
         void systemPromptIsCachedTextBlock() {
-            var body = AnthropicRequest.build(MODEL, Context.of("Be terse.", List.of(), List.of(UserMessage.of("Hi"))), OPTIONS);
+            var body = body(MODEL, Context.of("Be terse.", List.of(), List.of(UserMessage.of("Hi"))), OPTIONS);
 
             assertThat(body.get("system")).isEqualTo(Json.MAPPER.readTree("""
                     [{"type":"text","text":"Be terse.","cache_control":{"type":"ephemeral"}}]"""));
@@ -120,7 +140,7 @@ class AnthropicRequestTest {
 
         @Test
         void toolsBecomeObjectSchemasWithTheLastCached() {
-            var body = AnthropicRequest.build(
+            var body = body(
                     MODEL, Context.of(null, List.of(tool("read"), tool("write")), List.of(UserMessage.of("Hi"))),
                     OPTIONS);
 
@@ -138,7 +158,7 @@ class AnthropicRequestTest {
         void rootCombinatorsAreLeftOutAndMissingPartsDefaulted() {
             var weird = new Tool("odd", "Odd", json("""
                     {"anyOf":[{"type":"object"}],"additionalProperties":false}"""));
-            var body = AnthropicRequest.build(MODEL, Context.of(null, List.of(weird), List.of(UserMessage.of("Hi"))), OPTIONS);
+            var body = body(MODEL, Context.of(null, List.of(weird), List.of(UserMessage.of("Hi"))), OPTIONS);
 
             assertThat(body.at("/tools/0/input_schema")).isEqualTo(Json.MAPPER.readTree("""
                     {"type":"object","properties":{},"required":[],"additionalProperties":false}"""));
@@ -181,7 +201,7 @@ class AnthropicRequestTest {
             var user = new UserMessage(List.of(new ImageContent("image/png", "A"), new ImageContent("image/png", "B")),
                     Instant.EPOCH);
 
-            var body = AnthropicRequest.build(textOnly, new Context(List.of(user)), OPTIONS);
+            var body = body(textOnly, new Context(List.of(user)), OPTIONS);
 
             assertThat(body.at("/messages/0/content")).hasSize(1);
             assertThat(body.at("/messages/0/content/0/text").asString()).isEqualTo(MessageTransform.USER_IMAGE_PLACEHOLDER);
@@ -281,24 +301,24 @@ class AnthropicRequestTest {
 
         @Test
         void offSendsNoThinkingAndKeepsTemperature() {
-            var body = AnthropicRequest.build(MODEL, new Context(List.of(UserMessage.of("Hi"))),
+            var body = body(MODEL, new Context(List.of(UserMessage.of("Hi"))),
                     OPTIONS.withTemperature(0.5));
 
             assertThat(body.has("thinking")).isFalse();
             assertThat(body.path("temperature").asDouble()).isEqualTo(0.5);
             assertThat(body.path("max_tokens").asInt()).isEqualTo(32_000);
-            assertThat(AnthropicRequest.betas(body)).isEmpty();
+            assertThat(betas(OPTIONS, MODEL)).isEmpty();
         }
 
         @Test
         void budgetThinkingDropsTemperatureAndAddsTheBeta() {
-            var body = AnthropicRequest.build(MODEL, new Context(List.of(UserMessage.of("Hi"))),
+            var body = body(MODEL, new Context(List.of(UserMessage.of("Hi"))),
                     OPTIONS.withThinking(ThinkingLevel.HIGH).withTemperature(0.5));
 
             assertThat(body.get("thinking")).isEqualTo(Json.MAPPER.readTree("""
                     {"type":"enabled","budget_tokens":16384,"display":"summarized"}"""));
             assertThat(body.has("temperature")).isFalse();
-            assertThat(AnthropicRequest.betas(body)).containsExactly(AnthropicRequest.INTERLEAVED_THINKING_BETA);
+            assertThat(betas(OPTIONS.withThinking(ThinkingLevel.HIGH), MODEL)).containsExactly(AnthropicRequest.INTERLEAVED_THINKING_BETA);
         }
 
         @Test
@@ -335,21 +355,21 @@ class AnthropicRequestTest {
         void adaptiveModelsGetAnEffortLevel() {
             var adaptive = MODEL.withCompat(new ModelCompat(true, false, null));
 
-            var body = AnthropicRequest.build(adaptive, new Context(List.of(UserMessage.of("Hi"))),
+            var body = body(adaptive, new Context(List.of(UserMessage.of("Hi"))),
                     OPTIONS.withThinking(ThinkingLevel.MEDIUM).withMaxTokens(8000));
 
             assertThat(body.get("thinking")).isEqualTo(Json.MAPPER.readTree("""
                     {"type":"adaptive","display":"summarized"}"""));
             assertThat(body.at("/output_config/effort").asString()).isEqualTo("medium");
             assertThat(body.path("max_tokens").asInt()).isEqualTo(8000);
-            assertThat(AnthropicRequest.betas(body)).isEmpty();
+            assertThat(betas(OPTIONS.withThinking(ThinkingLevel.MEDIUM), adaptive)).isEmpty();
         }
 
         @Test
         void temperatureIsLeftOutWhenTheModelRejectsIt() {
             var noTemperature = MODEL.withCompat(ModelCompat.DEFAULT.withSupportsTemperature(false));
 
-            var body = AnthropicRequest.build(noTemperature, new Context(List.of(UserMessage.of("Hi"))),
+            var body = body(noTemperature, new Context(List.of(UserMessage.of("Hi"))),
                     OPTIONS.withTemperature(0.2));
 
             assertThat(body.has("temperature")).isFalse();
@@ -374,8 +394,20 @@ class AnthropicRequestTest {
     }
 
     @Test
-    void hasHeaderIgnoresCase() {
-        assertThat(AnthropicRequest.hasHeader("anthropic-beta", Map.of(), Map.of("Anthropic-Beta", "x"))).isTrue();
-        assertThat(AnthropicRequest.hasHeader("anthropic-beta", Map.of("x", "y"))).isFalse();
+    void ownBetaHeadersReplaceTheDefaultIgnoringCase() {
+        var thinking = OPTIONS.withThinking(ThinkingLevel.HIGH);
+
+        assertThat(betas(thinking.withHeaders(Map.of("Anthropic-Beta", "x")), MODEL)).containsExactly("x");
+    }
+
+    @Test
+    void toolArgumentsKeepNestedValuesAndNumbers() {
+        String arguments = """
+                {"n":12345678901234567890,"d":0.1,"list":[1,null,{"a":true}],"o":{}}""";
+        var body = build(List.of(UserMessage.of("Hi"),
+                assistant(StopReason.TOOL_USE, ToolCall.of("a", "read", json(arguments))),
+                result("a", false, new TextContent("ok"))));
+
+        assertThat(body.at("/messages/1/content/0/input")).isEqualTo(json(arguments));
     }
 }

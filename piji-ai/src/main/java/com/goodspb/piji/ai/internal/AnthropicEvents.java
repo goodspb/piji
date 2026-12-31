@@ -1,33 +1,33 @@
 package com.goodspb.piji.ai.internal;
 
+import com.anthropic.core.JsonField;
+import com.anthropic.core.JsonValue;
+import com.anthropic.core.ObjectMappers;
+import com.anthropic.models.messages.RawContentBlockDeltaEvent;
+import com.anthropic.models.messages.RawContentBlockStartEvent;
+import com.anthropic.models.messages.RawMessageDeltaEvent;
+import com.anthropic.models.messages.RawMessageStartEvent;
+import com.anthropic.models.messages.RawMessageStreamEvent;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.goodspb.piji.ai.AssistantStream;
 import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.Usage;
-import com.goodspb.piji.ai.internal.SseReader.SseEvent;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Set;
 import org.jspecify.annotations.Nullable;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.JsonNode;
 
 /**
- * Turns the server-sent events of an Anthropic Messages stream into {@link AssistantStream} calls,
+ * Turns the SDK's events of an Anthropic Messages stream into {@link AssistantStream} calls,
  * following pi's {@code anthropic-messages.ts}. One instance handles one response.
  */
-public final class AnthropicEvents implements SseRunner.Handler {
-
-    /** The SSE event names that carry message events; others, such as {@code ping}, are skipped. */
-    private static final Set<String> MESSAGE_EVENTS = Set.of(
-            "message_start", "message_delta", "message_stop",
-            "content_block_start", "content_block_delta", "content_block_stop");
+public final class AnthropicEvents {
 
     private final AssistantStream out;
     private final Model model;
 
     /** Open blocks by Anthropic's block index. */
-    private final Map<Integer, Block> open = new HashMap<>();
+    private final Map<Long, Block> open = new HashMap<>();
 
     private long input;
     private long output;
@@ -50,40 +50,18 @@ public final class AnthropicEvents implements SseRunner.Handler {
     }
 
     /**
-     * Handles one server-sent event.
+     * Handles one event. Fields are read leniently, since compatible endpoints leave some out.
      *
-     * @param sse the event
-     * @return always {@code true}: the stream ends when the server closes it
-     * @throws ProviderException if the event reports an error or cannot be read
+     * @param event the event; types this client does not know are skipped
+     * @throws ProviderException if the model stopped for a reason piji does not know
      */
-    @Override
-    public boolean accept(SseEvent sse) {
-        String name = sse.event();
-        if ("error".equals(name)) {
-            throw new ProviderException(streamError(sse.data()));
-        }
-        if (name == null || !MESSAGE_EVENTS.contains(name)) {
-            return true;
-        }
-        JsonNode event;
-        try {
-            event = Json.MAPPER.readTree(sse.data());
-        } catch (JacksonException e) {
-            throw new ProviderException(
-                    "Could not parse Anthropic SSE event " + name + ": " + e.getOriginalMessage() + "; data=" + sse.data());
-        }
-        switch (event.path("type").asString("")) {
-            case "message_start" -> messageStart(event.path("message"));
-            case "content_block_start" -> blockStart(event.path("index").asInt(), event.path("content_block"));
-            case "content_block_delta" -> blockDelta(event.path("index").asInt(), event.path("delta"));
-            case "content_block_stop" -> blockStop(event.path("index").asInt());
-            case "message_delta" -> messageDelta(event);
-            case "message_stop" -> sawStop = true;
-            default -> {
-                // A type this client does not know yet.
-            }
-        }
-        return true;
+    public void accept(RawMessageStreamEvent event) {
+        event.messageStart().ifPresent(this::messageStart);
+        event.contentBlockStart().ifPresent(this::blockStart);
+        event.contentBlockDelta().ifPresent(this::blockDelta);
+        event.contentBlockStop().ifPresent(stop -> blockStop(stop._index().asKnown().orElse(0L)));
+        event.messageDelta().ifPresent(this::messageDelta);
+        event.messageStop().ifPresent(stop -> sawStop = true);
     }
 
     /**
@@ -92,7 +70,6 @@ public final class AnthropicEvents implements SseRunner.Handler {
      *
      * @throws ProviderException if the response ended early or without a stop reason
      */
-    @Override
     public void finish() {
         if (sawStart && !sawStop) {
             throw new ProviderException("Anthropic stream ended before message_stop");
@@ -109,88 +86,77 @@ public final class AnthropicEvents implements SseRunner.Handler {
         }
     }
 
-    private void messageStart(JsonNode message) {
+    private void messageStart(RawMessageStartEvent event) {
         sawStart = true;
-        JsonNode usage = message.path("usage");
-        input = usage.path("input_tokens").asLong(0);
-        output = usage.path("output_tokens").asLong(0);
-        cacheRead = usage.path("cache_read_input_tokens").asLong(0);
-        cacheWrite = usage.path("cache_creation_input_tokens").asLong(0);
+        event._message().asKnown().flatMap(message -> message._usage().asKnown()).ifPresent(usage -> {
+            input = countOr(usage._inputTokens(), 0);
+            output = countOr(usage._outputTokens(), 0);
+            cacheRead = countOr(usage._cacheReadInputTokens(), 0);
+            cacheWrite = countOr(usage._cacheCreationInputTokens(), 0);
+        });
         out.start();
         publishUsage();
     }
 
-    private void blockStart(int index, JsonNode block) {
-        switch (block.path("type").asString("")) {
-            case "text" -> {
+    private void blockStart(RawContentBlockStartEvent event) {
+        long index = event._index().asKnown().orElse(0L);
+        // Server tool blocks and other types piji does not use match none of these.
+        event._contentBlock().asKnown().ifPresent(content -> {
+            content.text().ifPresent(block -> {
                 int at = out.textStart();
                 open.put(index, new Block(Kind.TEXT, at));
-                String text = block.path("text").asString("");
+                String text = textOf(block._text());
                 if (!text.isEmpty()) {
                     out.textDelta(at, text);
                 }
-            }
-            case "thinking" -> {
+            });
+            content.thinking().ifPresent(block -> {
                 int at = out.thinkingStart();
                 open.put(index, new Block(Kind.THINKING, at));
-                String thinking = block.path("thinking").asString("");
+                String thinking = textOf(block._thinking());
                 if (!thinking.isEmpty()) {
                     out.thinkingDelta(at, thinking);
                 }
-                String signature = block.path("signature").asString("");
+                String signature = textOf(block._signature());
                 if (!signature.isEmpty()) {
                     out.thinkingSignature(at, signature);
                 }
-            }
-            case "redacted_thinking" -> out.redactedThinking(block.path("data").asString(""));
-            case "tool_use" -> {
-                int at = out.toolCallStart(block.path("id").asString(""), block.path("name").asString(""));
+            });
+            content.redactedThinking().ifPresent(block -> out.redactedThinking(textOf(block._data())));
+            content.toolUse().ifPresent(block -> {
+                int at = out.toolCallStart(textOf(block._id()), textOf(block._name()));
                 open.put(index, new Block(Kind.TOOL_CALL, at));
                 // The arguments usually arrive as deltas after an empty object; keep any that came up front.
-                JsonNode input = block.path("input");
-                if (input.isObject() && !input.isEmpty()) {
-                    out.toolCallDelta(at, input.toString());
+                String arguments = json(block._input());
+                if (arguments.startsWith("{") && !arguments.equals("{}")) {
+                    out.toolCallDelta(at, arguments);
                 }
-            }
-            default -> {
-                // Server tool blocks and other types piji does not use.
-            }
-        }
+            });
+        });
     }
 
-    private void blockDelta(int index, JsonNode delta) {
-        Block block = open.get(index);
+    private void blockDelta(RawContentBlockDeltaEvent event) {
+        Block block = open.get(event._index().asKnown().orElse(0L));
         if (block == null) {
             return;
         }
-        switch (delta.path("type").asString("")) {
-            case "text_delta" -> {
-                if (block.kind() == Kind.TEXT) {
-                    out.textDelta(block.index(), delta.path("text").asString(""));
+        // Citations and other deltas piji does not use match none of these.
+        event._delta().asKnown().ifPresent(delta -> {
+            switch (block.kind()) {
+                case TEXT -> delta.text().ifPresent(text -> out.textDelta(block.index(), textOf(text._text())));
+                case THINKING -> {
+                    delta.thinking().ifPresent(
+                            thinking -> out.thinkingDelta(block.index(), textOf(thinking._thinking())));
+                    delta.signature().ifPresent(
+                            signature -> out.thinkingSignature(block.index(), textOf(signature._signature())));
                 }
+                case TOOL_CALL -> delta.inputJson().ifPresent(
+                        input -> out.toolCallDelta(block.index(), textOf(input._partialJson())));
             }
-            case "thinking_delta" -> {
-                if (block.kind() == Kind.THINKING) {
-                    out.thinkingDelta(block.index(), delta.path("thinking").asString(""));
-                }
-            }
-            case "signature_delta" -> {
-                if (block.kind() == Kind.THINKING) {
-                    out.thinkingSignature(block.index(), delta.path("signature").asString(""));
-                }
-            }
-            case "input_json_delta" -> {
-                if (block.kind() == Kind.TOOL_CALL) {
-                    out.toolCallDelta(block.index(), delta.path("partial_json").asString(""));
-                }
-            }
-            default -> {
-                // Citations and other deltas piji does not use.
-            }
-        }
+        });
     }
 
-    private void blockStop(int index) {
+    private void blockStop(long index) {
         Block block = open.remove(index);
         if (block == null) {
             return;
@@ -202,22 +168,21 @@ public final class AnthropicEvents implements SseRunner.Handler {
         }
     }
 
-    private void messageDelta(JsonNode event) {
-        JsonNode delta = event.path("delta");
-        String reason = delta.path("stop_reason").asString("");
-        if (!reason.isEmpty()) {
-            mapStopReason(reason, delta.path("stop_details"));
-        }
+    private void messageDelta(RawMessageDeltaEvent event) {
+        event._delta().asKnown().ifPresent(delta -> delta._stopReason().asKnown().ifPresent(reason -> mapStopReason(
+                reason.asString(),
+                delta._stopDetails().asKnown().map(details -> textOf(details._explanation())).orElse(""))));
         // Only fields that are present: proxies may leave out the input count sent in message_start.
-        JsonNode usage = event.path("usage");
-        input = countOr(usage, "input_tokens", input);
-        output = countOr(usage, "output_tokens", output);
-        cacheRead = countOr(usage, "cache_read_input_tokens", cacheRead);
-        cacheWrite = countOr(usage, "cache_creation_input_tokens", cacheWrite);
+        event._usage().asKnown().ifPresent(usage -> {
+            input = countOr(usage._inputTokens(), input);
+            output = countOr(usage._outputTokens(), output);
+            cacheRead = countOr(usage._cacheReadInputTokens(), cacheRead);
+            cacheWrite = countOr(usage._cacheCreationInputTokens(), cacheWrite);
+        });
         publishUsage();
     }
 
-    private void mapStopReason(String reason, JsonNode details) {
+    private void mapStopReason(String reason, String explanation) {
         switch (reason) {
             // pause_turn: resubmitting continues the turn; stop_sequence: piji sends none.
             case "end_turn", "pause_turn", "stop_sequence" -> stopReason = StopReason.STOP;
@@ -225,7 +190,6 @@ public final class AnthropicEvents implements SseRunner.Handler {
             case "tool_use" -> stopReason = StopReason.TOOL_USE;
             case "refusal" -> {
                 stopReason = StopReason.ERROR;
-                String explanation = details.path("explanation").asString("");
                 errorMessage = explanation.isBlank() ? "The model refused to complete the request" : explanation;
             }
             case "sensitive" -> {
@@ -240,25 +204,20 @@ public final class AnthropicEvents implements SseRunner.Handler {
         out.usage(Usage.of(input, output, cacheRead, cacheWrite, model.cost()));
     }
 
-    private static long countOr(JsonNode usage, String field, long fallback) {
-        JsonNode value = usage.path(field);
-        return value.isNumber() ? value.asLong() : fallback;
+    private static long countOr(JsonField<Long> count, long fallback) {
+        return count.asKnown().orElse(fallback);
     }
 
-    /** Formats an in-stream {@code error} event, such as an overload after the response started. */
-    private static String streamError(String data) {
+    private static String textOf(JsonField<String> field) {
+        return field.asKnown().orElse("");
+    }
+
+    private static String json(JsonValue value) {
         try {
-            JsonNode error = Json.MAPPER.readTree(data).path("error");
-            String message = error.path("message").asString("");
-            if (!message.isBlank()) {
-                String type = error.path("type").asString("");
-                return type.isBlank() ? "Anthropic stream error: " + message
-                        : "Anthropic stream error (" + type + "): " + message;
-            }
-        } catch (JacksonException e) {
-            // Not JSON: quote it below.
+            return ObjectMappers.jsonMapper().writeValueAsString(value);
+        } catch (JsonProcessingException e) {
+            throw new ProviderException("Could not read tool call arguments: " + e.getOriginalMessage());
         }
-        return "Anthropic stream error: " + data;
     }
 
     private enum Kind { TEXT, THINKING, TOOL_CALL }

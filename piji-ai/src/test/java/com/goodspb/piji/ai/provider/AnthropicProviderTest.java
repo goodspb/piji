@@ -287,12 +287,13 @@ class AnthropicProviderTest {
     }
 
     @Test
-    void messagesUriAcceptsCommonBaseUrlForms() {
-        assertThat(AnthropicProvider.messagesUri("https://api.anthropic.com"))
-                .hasToString("https://api.anthropic.com/v1/messages");
-        assertThat(AnthropicProvider.messagesUri("https://api.anthropic.com/"))
-                .hasToString("https://api.anthropic.com/v1/messages");
-        assertThat(AnthropicProvider.messagesUri("https://proxy.example/anthropic/v1"))
-                .hasToString("https://proxy.example/anthropic/v1/messages");
+    void acceptsCommonBaseUrlForms() {
+        for (String suffix : List.of("", "/", "/v1", "/v1/")) {
+            server.fixture("text.sse");
+
+            provider.stream(model.withBaseUrl(server.baseUrl() + "/proxy" + suffix), hello(), withKey()).result();
+
+            assertThat(server.lastRequest().path()).isEqualTo("/proxy/v1/messages");
+        }
     }
 }
