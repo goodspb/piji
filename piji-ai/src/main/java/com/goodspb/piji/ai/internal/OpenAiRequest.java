@@ -17,16 +17,37 @@ import com.goodspb.piji.ai.ToolResultMessage;
 import com.goodspb.piji.ai.Transcripts;
 import com.goodspb.piji.ai.UserContent;
 import com.goodspb.piji.ai.UserMessage;
+import com.openai.core.JsonValue;
+import com.openai.models.FunctionDefinition;
+import com.openai.models.FunctionParameters;
+import com.openai.models.ReasoningEffort;
+import com.openai.models.chat.completions.ChatCompletionAssistantMessageParam;
+import com.openai.models.chat.completions.ChatCompletionContentPart;
+import com.openai.models.chat.completions.ChatCompletionContentPartImage;
+import com.openai.models.chat.completions.ChatCompletionContentPartText;
+import com.openai.models.chat.completions.ChatCompletionCreateParams;
+import com.openai.models.chat.completions.ChatCompletionDeveloperMessageParam;
+import com.openai.models.chat.completions.ChatCompletionFunctionTool;
+import com.openai.models.chat.completions.ChatCompletionMessageFunctionToolCall;
+import com.openai.models.chat.completions.ChatCompletionMessageParam;
+import com.openai.models.chat.completions.ChatCompletionMessageToolCall;
+import com.openai.models.chat.completions.ChatCompletionStreamOptions;
+import com.openai.models.chat.completions.ChatCompletionSystemMessageParam;
+import com.openai.models.chat.completions.ChatCompletionTool;
+import com.openai.models.chat.completions.ChatCompletionToolMessageParam;
+import com.openai.models.chat.completions.ChatCompletionUserMessageParam;
 import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
-import tools.jackson.databind.node.ArrayNode;
-import tools.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
 
 /**
- * Builds the body of an OpenAI-compatible Chat Completions request, following pi's
+ * Builds an OpenAI-compatible Chat Completions request with the SDK's types, following pi's
  * {@code openai-completions.ts}.
  *
  * <p>The transcript is collapsed first, since these APIs have no mid-conversation system messages.
@@ -54,40 +75,49 @@ public final class OpenAiRequest {
     private OpenAiRequest() {}
 
     /**
-     * Builds the request body.
+     * Builds the request, headers included.
      *
      * @param model the target model
      * @param context the transcript
      * @param options the request options
-     * @return the JSON body, with {@code stream: true}
+     * @param apiKey the API key, or {@code null} to send none
+     * @return the request
      */
-    public static ObjectNode build(Model model, Context context, StreamOptions options) {
+    public static ChatCompletionCreateParams build(
+            Model model, Context context, StreamOptions options, @Nullable String apiKey) {
         OpenAiCompat compat = OpenAiCompat.detect(model);
         List<Message> collapsed = Transcripts.collapse(context).messages();
         List<Message> messages = MessageTransform.apply(collapsed, model, OpenAiRequest::normalizeToolCallId);
 
-        ObjectNode body = Json.MAPPER.createObjectNode();
-        body.put("model", model.id());
-        body.set("messages", convertMessages(model, compat, messages));
-        body.put("stream", true);
-        body.putObject("stream_options").put("include_usage", true);
+        var params = ChatCompletionCreateParams.builder()
+                .model(model.id())
+                .messages(convertMessages(model, compat, messages))
+                .streamOptions(ChatCompletionStreamOptions.builder().includeUsage(true).build());
         if (compat.supportsStore()) {
-            body.put("store", false);
+            params.store(false);
         }
-        Integer maxTokens = options.maxTokens();
-        body.put(compat.maxTokensField(), maxTokens == null ? model.maxTokens() : maxTokens);
+        Integer requested = options.maxTokens();
+        int maxTokens = requested == null ? model.maxTokens() : requested;
+        params.putAdditionalBodyProperty(compat.maxTokensField(), JsonValue.from(maxTokens));
         Double temperature = options.temperature();
         if (temperature != null) {
-            body.put("temperature", temperature);
+            params.temperature(temperature);
         }
         List<Tool> tools = Transcripts.currentTools(collapsed);
         if (!tools.isEmpty()) {
-            body.set("tools", convertTools(tools));
+            params.tools(convertTools(tools));
         }
         if (model.reasoning()) {
-            addThinking(body, compat, options.thinking(), model.compat().reasoningEffortOff());
+            addThinking(params, compat, options.thinking(), model.compat().reasoningEffortOff());
         }
-        return body;
+
+        // Later headers win: the request's over the model's over ours.
+        if (apiKey != null) {
+            params.putAdditionalHeader("Authorization", "Bearer " + apiKey);
+        }
+        model.headers().forEach(params::replaceAdditionalHeaders);
+        options.headers().forEach(params::replaceAdditionalHeaders);
+        return params.build();
     }
 
     /**
@@ -117,24 +147,29 @@ public final class OpenAiRequest {
     // ---- thinking ------------------------------------------------------------------------------------
 
     private static void addThinking(
-            ObjectNode body, OpenAiCompat compat, ThinkingLevel level, @Nullable String effortOff) {
+            ChatCompletionCreateParams.Builder params,
+            OpenAiCompat compat,
+            ThinkingLevel level,
+            @Nullable String effortOff) {
         boolean on = level != ThinkingLevel.OFF;
         switch (compat.thinkingFormat()) {
             case OPENAI -> {
                 // Without an explicit "off" effort the server picks its default, which may be reasoning.
                 @Nullable String effort = on ? effort(level) : effortOff;
                 if (effort != null && compat.supportsReasoningEffort()) {
-                    body.put("reasoning_effort", effort);
+                    params.reasoningEffort(ReasoningEffort.of(effort));
                 }
             }
             case DEEPSEEK -> {
-                body.putObject("thinking").put("type", on ? "enabled" : "disabled");
+                params.putAdditionalBodyProperty(
+                        "thinking", JsonValue.from(Map.of("type", on ? "enabled" : "disabled")));
                 if (on && compat.supportsReasoningEffort()) {
-                    body.put("reasoning_effort", effort(level));
+                    params.reasoningEffort(ReasoningEffort.of(effort(level)));
                 }
             }
-            case QWEN -> body.put("enable_thinking", on);
-            case OPENROUTER -> body.putObject("reasoning").put("effort", on ? effort(level) : "none");
+            case QWEN -> params.putAdditionalBodyProperty("enable_thinking", JsonValue.from(on));
+            case OPENROUTER -> params.putAdditionalBodyProperty(
+                    "reasoning", JsonValue.from(Map.of("effort", on ? effort(level) : "none")));
         }
     }
 
@@ -153,21 +188,24 @@ public final class OpenAiRequest {
 
     // ---- messages ------------------------------------------------------------------------------------
 
-    private static ArrayNode convertMessages(Model model, OpenAiCompat compat, List<Message> messages) {
-        ArrayNode out = Json.MAPPER.createArrayNode();
-        String instructionRole = model.reasoning() && compat.supportsDeveloperRole() ? "developer" : "system";
+    private static List<ChatCompletionMessageParam> convertMessages(
+            Model model, OpenAiCompat compat, List<Message> messages) {
+        var out = new ArrayList<ChatCompletionMessageParam>();
+        boolean developer = model.reasoning() && compat.supportsDeveloperRole();
         for (int i = 0; i < messages.size(); i++) {
             switch (messages.get(i)) {
                 case SystemMessage system -> {
-                    String text = Transcripts.systemText(system);
+                    String text = Text.sanitizeSurrogates(Transcripts.systemText(system));
                     if (!text.isEmpty()) {
-                        ObjectNode message = out.addObject();
-                        message.put("role", instructionRole);
-                        message.put("content", Text.sanitizeSurrogates(text));
+                        out.add(developer
+                                ? ChatCompletionMessageParam.ofDeveloper(
+                                        ChatCompletionDeveloperMessageParam.builder().content(text).build())
+                                : ChatCompletionMessageParam.ofSystem(
+                                        ChatCompletionSystemMessageParam.builder().content(text).build()));
                     }
                 }
-                case UserMessage user -> convertUser(user, out);
-                case AssistantMessage assistant -> convertAssistant(model, compat, assistant, out);
+                case UserMessage user -> convertUser(user).ifPresent(out::add);
+                case AssistantMessage assistant -> convertAssistant(model, compat, assistant).ifPresent(out::add);
                 case ToolResultMessage result -> {
                     var results = new ArrayList<ToolResultMessage>();
                     results.add(result);
@@ -175,7 +213,7 @@ public final class OpenAiRequest {
                         results.add(next);
                         i++;
                     }
-                    convertToolResults(model, results, out);
+                    out.addAll(convertToolResults(model, results));
                 }
             }
         }
@@ -186,47 +224,38 @@ public final class OpenAiRequest {
      * Text-only content goes as one string, which every compatible server accepts; with images it goes as a
      * list of parts.
      */
-    private static void convertUser(UserMessage user, ArrayNode out) {
-        var parts = new ArrayList<UserContent>();
-        boolean hasImages = false;
+    private static Optional<ChatCompletionMessageParam> convertUser(UserMessage user) {
+        var texts = new ArrayList<String>();
+        var parts = new ArrayList<ChatCompletionContentPart>();
         for (UserContent block : user.content()) {
             switch (block) {
                 case TextContent text -> {
                     if (!text.text().isEmpty()) {
-                        parts.add(text);
+                        texts.add(text.text());
+                        parts.add(textPart(text.text()));
                     }
                 }
-                case ImageContent image -> {
-                    parts.add(image);
-                    hasImages = true;
-                }
+                case ImageContent image -> parts.add(imagePart(image));
             }
         }
         if (parts.isEmpty()) {
-            return;
+            return Optional.empty();
         }
-        ObjectNode message = out.addObject();
-        message.put("role", "user");
-        if (!hasImages) {
-            var texts = new ArrayList<String>();
-            parts.forEach(part -> texts.add(((TextContent) part).text()));
-            message.put("content", Text.sanitizeSurrogates(String.join("\n", texts)));
-            return;
+        var message = ChatCompletionUserMessageParam.builder();
+        if (texts.size() == parts.size()) {
+            message.content(Text.sanitizeSurrogates(String.join("\n", texts)));
+        } else {
+            message.contentOfArrayOfContentParts(parts);
         }
-        ArrayNode content = message.putArray("content");
-        for (UserContent part : parts) {
-            switch (part) {
-                case TextContent text -> content.add(textPart(text.text()));
-                case ImageContent image -> content.add(imagePart(image));
-            }
-        }
+        return Optional.of(ChatCompletionMessageParam.ofUser(message.build()));
     }
 
-    private static void convertAssistant(Model model, OpenAiCompat compat, AssistantMessage assistant, ArrayNode out) {
+    private static Optional<ChatCompletionMessageParam> convertAssistant(
+            Model model, OpenAiCompat compat, AssistantMessage assistant) {
         var text = new StringBuilder();
         var thinking = new ArrayList<String>();
         @Nullable String reasoningField = null;
-        ArrayNode toolCalls = Json.MAPPER.createArrayNode();
+        var toolCalls = new ArrayList<ChatCompletionMessageToolCall>();
         for (AssistantContent block : assistant.content()) {
             switch (block) {
                 case TextContent part -> {
@@ -243,42 +272,48 @@ public final class OpenAiRequest {
                         }
                     }
                 }
-                case ToolCall call -> {
-                    ObjectNode node = toolCalls.addObject();
-                    node.put("id", call.id());
-                    node.put("type", "function");
-                    ObjectNode function = node.putObject("function");
-                    function.put("name", call.name());
-                    function.put("arguments", Json.MAPPER.writeValueAsString(call.arguments()));
-                }
+                case ToolCall call -> toolCalls.add(toolCall(call));
             }
         }
-        ObjectNode message = Json.MAPPER.createObjectNode();
-        message.put("role", "assistant");
+        if (toolCalls.isEmpty() && text.isEmpty()) {
+            // Endpoints reject an assistant message with neither content nor tool calls.
+            return Optional.empty();
+        }
+        var message = ChatCompletionAssistantMessageParam.builder();
         if (text.isEmpty()) {
-            message.putNull("content");
+            // An explicit null, which some endpoints require next to tool calls.
+            message.content(Optional.empty());
         } else {
-            message.put("content", Text.sanitizeSurrogates(text.toString()));
+            message.content(Text.sanitizeSurrogates(text.toString()));
         }
         // Thinking only reaches here from the same model; it goes back in the field it came in.
         if (reasoningField != null) {
-            message.put(reasoningField, Text.sanitizeSurrogates(String.join("\n", thinking)));
+            message.putAdditionalProperty(
+                    reasoningField, JsonValue.from(Text.sanitizeSurrogates(String.join("\n", thinking))));
         }
-        if (compat.requiresReasoningContent() && model.reasoning() && !message.has("reasoning_content")) {
-            message.put("reasoning_content", "");
+        if (compat.requiresReasoningContent() && model.reasoning() && !"reasoning_content".equals(reasoningField)) {
+            message.putAdditionalProperty("reasoning_content", JsonValue.from(""));
         }
         if (!toolCalls.isEmpty()) {
-            message.set("tool_calls", toolCalls);
-        } else if (text.isEmpty()) {
-            // Endpoints reject an assistant message with neither content nor tool calls.
-            return;
+            message.toolCalls(toolCalls);
         }
-        out.add(message);
+        return Optional.of(ChatCompletionMessageParam.ofAssistant(message.build()));
+    }
+
+    private static ChatCompletionMessageToolCall toolCall(ToolCall call) {
+        return ChatCompletionMessageToolCall.ofFunction(ChatCompletionMessageFunctionToolCall.builder()
+                .id(call.id())
+                .function(ChatCompletionMessageFunctionToolCall.Function.builder()
+                        .name(call.name())
+                        .arguments(Json.MAPPER.writeValueAsString(call.arguments()))
+                        .build())
+                .build());
     }
 
     /** Each result is a {@code tool} message; their images follow in one user message. */
-    private static void convertToolResults(Model model, List<ToolResultMessage> results, ArrayNode out) {
-        ArrayNode images = Json.MAPPER.createArrayNode();
+    private static List<ChatCompletionMessageParam> convertToolResults(Model model, List<ToolResultMessage> results) {
+        var out = new ArrayList<ChatCompletionMessageParam>();
+        var images = new ArrayList<ChatCompletionContentPart>();
         for (ToolResultMessage result : results) {
             var texts = new ArrayList<String>();
             boolean hasImages = false;
@@ -297,44 +332,54 @@ public final class OpenAiRequest {
             if (text.isBlank()) {
                 text = hasImages ? IMAGE_ONLY_RESULT : EMPTY_RESULT;
             }
-            ObjectNode message = out.addObject();
-            message.put("role", "tool");
-            message.put("content", Text.sanitizeSurrogates(text));
-            message.put("tool_call_id", result.toolCallId());
+            out.add(ChatCompletionMessageParam.ofTool(ChatCompletionToolMessageParam.builder()
+                    .content(Text.sanitizeSurrogates(text))
+                    .toolCallId(result.toolCallId())
+                    .build()));
         }
         if (!images.isEmpty()) {
-            ObjectNode message = out.addObject();
-            message.put("role", "user");
-            ArrayNode content = message.putArray("content");
-            content.add(textPart(TOOL_IMAGES_TEXT));
-            content.addAll(images);
-        }
-    }
-
-    private static ArrayNode convertTools(List<Tool> tools) {
-        ArrayNode out = Json.MAPPER.createArrayNode();
-        for (Tool tool : tools) {
-            ObjectNode node = out.addObject();
-            node.put("type", "function");
-            ObjectNode function = node.putObject("function");
-            function.put("name", tool.name());
-            function.put("description", tool.description());
-            function.set("parameters", tool.parameters());
+            images.addFirst(textPart(TOOL_IMAGES_TEXT));
+            out.add(ChatCompletionMessageParam.ofUser(
+                    ChatCompletionUserMessageParam.builder().contentOfArrayOfContentParts(images).build()));
         }
         return out;
     }
 
-    private static ObjectNode textPart(String text) {
-        ObjectNode node = Json.MAPPER.createObjectNode();
-        node.put("type", "text");
-        node.put("text", Text.sanitizeSurrogates(text));
-        return node;
+    private static List<ChatCompletionTool> convertTools(List<Tool> tools) {
+        return tools.stream()
+                .map(tool -> ChatCompletionTool.ofFunction(ChatCompletionFunctionTool.builder()
+                        .function(FunctionDefinition.builder()
+                                .name(tool.name())
+                                .description(tool.description())
+                                .parameters(FunctionParameters.builder()
+                                        .putAllAdditionalProperties(sdkProperties(tool.parameters()))
+                                        .build())
+                                .build())
+                        .build()))
+                .toList();
     }
 
-    private static ObjectNode imagePart(ImageContent image) {
-        ObjectNode node = Json.MAPPER.createObjectNode();
-        node.put("type", "image_url");
-        node.putObject("image_url").put("url", "data:" + image.mimeType() + ";base64," + image.data());
-        return node;
+    /** The properties of a JSON object as the OpenAI SDK's values. */
+    static Map<String, JsonValue> sdkProperties(JsonNode object) {
+        var out = new LinkedHashMap<String, JsonValue>();
+        object.properties().forEach(
+                entry -> out.put(entry.getKey(), JsonValue.fromJsonNode(SdkJson.toSdk(entry.getValue()))));
+        return out;
+    }
+
+    private static ChatCompletionContentPart textPart(String text) {
+        return ChatCompletionContentPart.ofText(
+                ChatCompletionContentPartText.builder().text(Text.sanitizeSurrogates(text)).build());
+    }
+
+    private static ChatCompletionContentPart imagePart(ImageContent image) {
+        return ChatCompletionContentPart.ofImageUrl(ChatCompletionContentPartImage.builder()
+                .imageUrl(ChatCompletionContentPartImage.ImageUrl.builder().url(dataUrl(image)).build())
+                .build());
+    }
+
+    /** An image as the data URL both OpenAI APIs take. */
+    static String dataUrl(ImageContent image) {
+        return "data:" + image.mimeType() + ";base64," + image.data();
     }
 }

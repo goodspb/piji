@@ -57,12 +57,17 @@ class ResponsesRequestTest {
         return new ToolResultMessage(id, "read", List.of(content), null, false, Instant.EPOCH);
     }
 
+    /** The JSON the SDK sends for a request; it adds {@code stream} itself. */
+    static ObjectNode body(Model model, Context context, StreamOptions options) {
+        return json(AnthropicRequestTest.sdkJson(ResponsesRequest.build(model, context, options, null)._body()));
+    }
+
     static ObjectNode build(Model model, List<? extends Message> messages) {
         return build(model, messages, StreamOptions.defaults());
     }
 
     static ObjectNode build(Model model, List<? extends Message> messages, StreamOptions options) {
-        return ResponsesRequest.build(model, new Context(List.copyOf(messages)), options);
+        return body(model, new Context(List.copyOf(messages)), options);
     }
 
     @Nested
@@ -74,8 +79,8 @@ class ResponsesRequestTest {
 
             assertThat(body).isEqualTo(json("""
                     {"model":"gpt-plain",
-                     "input":[{"role":"user","content":[{"type":"input_text","text":"Hi"}]}],
-                     "stream":true,"store":false}"""));
+                     "input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Hi"}]}],
+                     "store":false}"""));
         }
 
         @Test
@@ -112,7 +117,7 @@ class ResponsesRequestTest {
         void toolsAreFunctionsAtTheTopLevel() {
             var context = Context.of("Be brief.", List.of(tool("read")), List.of(UserMessage.of("Hi")));
 
-            var body = ResponsesRequest.build(PLAIN, context, StreamOptions.defaults());
+            var body = body(PLAIN, context, StreamOptions.defaults());
 
             assertThat(body.get("tools")).isEqualTo(Json.MAPPER.readTree("""
                     [{"type":"function","name":"read","description":"Does read",
@@ -128,9 +133,9 @@ class ResponsesRequestTest {
             var messages = List.of(SystemMessage.of("Rules."), UserMessage.of("Hi"));
 
             assertThat(build(GPT, messages).get("input").get(0)).isEqualTo(
-                    json("{\"role\":\"developer\",\"content\":\"Rules.\"}"));
+                    json("{\"type\":\"message\",\"role\":\"developer\",\"content\":\"Rules.\"}"));
             assertThat(build(PLAIN, messages).get("input").get(0)).isEqualTo(
-                    json("{\"role\":\"system\",\"content\":\"Rules.\"}"));
+                    json("{\"type\":\"message\",\"role\":\"system\",\"content\":\"Rules.\"}"));
         }
 
         @Test

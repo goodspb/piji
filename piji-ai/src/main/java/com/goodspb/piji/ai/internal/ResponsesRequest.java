@@ -1,5 +1,6 @@
 package com.goodspb.piji.ai.internal;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.goodspb.piji.ai.AssistantContent;
 import com.goodspb.piji.ai.AssistantMessage;
 import com.goodspb.piji.ai.Context;
@@ -17,17 +18,33 @@ import com.goodspb.piji.ai.ToolResultMessage;
 import com.goodspb.piji.ai.Transcripts;
 import com.goodspb.piji.ai.UserContent;
 import com.goodspb.piji.ai.UserMessage;
+import com.openai.core.JsonField;
+import com.openai.core.JsonMissing;
+import com.openai.core.ObjectMappers;
+import com.openai.models.Reasoning;
+import com.openai.models.ReasoningEffort;
+import com.openai.models.responses.EasyInputMessage;
+import com.openai.models.responses.FunctionTool;
+import com.openai.models.responses.ResponseCreateParams;
+import com.openai.models.responses.ResponseFunctionCallOutputItem;
+import com.openai.models.responses.ResponseFunctionToolCall;
+import com.openai.models.responses.ResponseIncludable;
+import com.openai.models.responses.ResponseInputContent;
+import com.openai.models.responses.ResponseInputImage;
+import com.openai.models.responses.ResponseInputImageContent;
+import com.openai.models.responses.ResponseInputItem;
+import com.openai.models.responses.ResponseInputText;
+import com.openai.models.responses.ResponseInputTextContent;
+import com.openai.models.responses.ResponseOutputMessage;
+import com.openai.models.responses.ResponseOutputText;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.node.ArrayNode;
-import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Builds the body of an OpenAI Responses API request, following pi's {@code openai-responses.ts} and
+ * Builds an OpenAI Responses API request with the SDK's types, following pi's {@code openai-responses.ts} and
  * {@code openai-responses-shared.ts}.
  *
  * <p>Requests are sent with {@code store: false}, so the whole transcript goes with every request. Reasoning
@@ -58,39 +75,47 @@ public final class ResponsesRequest {
     private ResponsesRequest() {}
 
     /**
-     * Builds the request body.
+     * Builds the request, headers included.
      *
      * @param model the target model
      * @param context the transcript
      * @param options the request options
-     * @return the JSON body, with {@code stream: true}
+     * @param apiKey the API key, or {@code null} to send none
+     * @return the request
      */
-    public static ObjectNode build(Model model, Context context, StreamOptions options) {
+    public static ResponseCreateParams build(
+            Model model, Context context, StreamOptions options, @Nullable String apiKey) {
         List<Message> collapsed = Transcripts.collapse(context).messages();
         List<Message> messages = MessageTransform.apply(
                 collapsed, model, (id, source) -> normalizeToolCallId(id, model, source));
 
-        ObjectNode body = Json.MAPPER.createObjectNode();
-        body.put("model", model.id());
-        body.set("input", convertMessages(model, messages));
-        body.put("stream", true);
-        body.put("store", false);
+        var params = ResponseCreateParams.builder()
+                .model(model.id())
+                .inputOfResponse(convertMessages(model, messages))
+                .store(false);
         Integer maxTokens = options.maxTokens();
         if (maxTokens != null) {
-            body.put("max_output_tokens", Math.max(maxTokens, MIN_OUTPUT_TOKENS));
+            params.maxOutputTokens(Math.max(maxTokens, MIN_OUTPUT_TOKENS));
         }
         Double temperature = options.temperature();
         if (temperature != null) {
-            body.put("temperature", temperature);
+            params.temperature(temperature);
         }
         List<Tool> tools = Transcripts.currentTools(collapsed);
         if (!tools.isEmpty()) {
-            body.set("tools", convertTools(tools));
+            params.tools(convertTools(tools));
         }
         if (model.reasoning()) {
-            addReasoning(body, options.thinking(), model.compat().reasoningEffortOff());
+            addReasoning(params, options.thinking(), model.compat().reasoningEffortOff());
         }
-        return body;
+
+        // Later headers win: the request's over the model's over ours.
+        if (apiKey != null) {
+            params.putAdditionalHeader("Authorization", "Bearer " + apiKey);
+        }
+        model.headers().forEach(params::replaceAdditionalHeaders);
+        options.headers().forEach(params::replaceAdditionalHeaders);
+        return params.build();
     }
 
     /**
@@ -99,14 +124,16 @@ public final class ResponsesRequest {
      * model's "off" effort. Pi sends {@code none} unless a model opts out; piji's models name the effort that
      * turns reasoning off, and models without one get the server's default.
      */
-    private static void addReasoning(ObjectNode body, ThinkingLevel level, @Nullable String effortOff) {
+    private static void addReasoning(
+            ResponseCreateParams.Builder params, ThinkingLevel level, @Nullable String effortOff) {
         if (level != ThinkingLevel.OFF) {
-            ObjectNode reasoning = body.putObject("reasoning");
-            reasoning.put("effort", OpenAiRequest.effort(level));
-            reasoning.put("summary", "auto");
-            body.putArray("include").add("reasoning.encrypted_content");
+            params.reasoning(Reasoning.builder()
+                    .effort(ReasoningEffort.of(OpenAiRequest.effort(level)))
+                    .summary(Reasoning.Summary.AUTO)
+                    .build());
+            params.addInclude(ResponseIncludable.REASONING_ENCRYPTED_CONTENT);
         } else if (effortOff != null) {
-            body.putObject("reasoning").put("effort", effortOff);
+            params.reasoning(Reasoning.builder().effort(ReasoningEffort.of(effortOff)).build());
         }
     }
 
@@ -157,63 +184,66 @@ public final class ResponsesRequest {
 
     // ---- messages ------------------------------------------------------------------------------------
 
-    private static ArrayNode convertMessages(Model model, List<Message> messages) {
-        ArrayNode out = Json.MAPPER.createArrayNode();
-        String instructionRole = model.reasoning() ? "developer" : "system";
+    private static List<ResponseInputItem> convertMessages(Model model, List<Message> messages) {
+        var out = new ArrayList<ResponseInputItem>();
+        var instructionRole = model.reasoning() ? EasyInputMessage.Role.DEVELOPER : EasyInputMessage.Role.SYSTEM;
         int messageIndex = 0;
         for (int i = 0; i < messages.size(); i++) {
             Message message = messages.get(i);
-            boolean leadingSystem = i == 0 && message instanceof SystemMessage;
-            boolean added = switch (message) {
-                case SystemMessage system -> convertSystem(system, instructionRole, out);
-                case UserMessage user -> convertUser(user, out);
-                case AssistantMessage assistant -> convertAssistant(model, assistant, messageIndex, out);
-                case ToolResultMessage result -> convertToolResult(model, result, out);
+            List<ResponseInputItem> items = switch (message) {
+                case SystemMessage system -> convertSystem(system, instructionRole);
+                case UserMessage user -> convertUser(user);
+                case AssistantMessage assistant -> convertAssistant(model, assistant, messageIndex);
+                case ToolResultMessage result -> List.of(convertToolResult(model, result));
             };
-            if (added && !leadingSystem) {
+            out.addAll(items);
+            // System messages count even when empty, except the leading one.
+            if (message instanceof SystemMessage ? i > 0 : !items.isEmpty()) {
                 messageIndex++;
             }
         }
         return out;
     }
 
-    private static boolean convertSystem(SystemMessage system, String role, ArrayNode out) {
+    private static List<ResponseInputItem> convertSystem(SystemMessage system, EasyInputMessage.Role role) {
         String text = Transcripts.systemText(system);
-        if (!text.isEmpty()) {
-            out.addObject().put("role", role).put("content", Text.sanitizeSurrogates(text));
-        }
-        return true;
+        return text.isEmpty()
+                ? List.of()
+                : List.of(ResponseInputItem.ofEasyInputMessage(EasyInputMessage.builder()
+                        .role(role)
+                        .content(Text.sanitizeSurrogates(text))
+                        .build()));
     }
 
-    private static boolean convertUser(UserMessage user, ArrayNode out) {
+    private static List<ResponseInputItem> convertUser(UserMessage user) {
         if (user.content().isEmpty()) {
-            return false;
+            return List.of();
         }
-        ObjectNode message = out.addObject();
-        message.put("role", "user");
-        ArrayNode content = message.putArray("content");
+        var content = new ArrayList<ResponseInputContent>();
         for (UserContent block : user.content()) {
             content.add(switch (block) {
-                case TextContent text -> inputText(text.text());
-                case ImageContent image -> inputImage(image);
+                case TextContent text -> ResponseInputContent.ofInputText(
+                        ResponseInputText.builder().text(Text.sanitizeSurrogates(text.text())).build());
+                case ImageContent image -> ResponseInputContent.ofInputImage(ResponseInputImage.builder()
+                        .detail(ResponseInputImage.Detail.AUTO)
+                        .imageUrl(OpenAiRequest.dataUrl(image))
+                        .build());
             });
         }
-        return true;
+        return List.of(ResponseInputItem.ofEasyInputMessage(EasyInputMessage.builder()
+                .role(EasyInputMessage.Role.USER)
+                .contentOfResponseInputMessageContentList(content)
+                .build()));
     }
 
-    private static boolean convertAssistant(Model model, AssistantMessage assistant, int index, ArrayNode out) {
+    private static List<ResponseInputItem> convertAssistant(Model model, AssistantMessage assistant, int index) {
         boolean sameProviderAndApi = assistant.provider().equals(model.provider()) && assistant.api() == model.api();
         boolean differentModel = sameProviderAndApi && !assistant.model().equals(model.id());
-        var items = new ArrayList<ObjectNode>();
+        var items = new ArrayList<ResponseInputItem>();
         int textIndex = 0;
         for (AssistantContent block : assistant.content()) {
             switch (block) {
-                case ThinkingContent thinking -> {
-                    ObjectNode item = reasoningItem(thinking);
-                    if (item != null) {
-                        items.add(item);
-                    }
-                }
+                case ThinkingContent thinking -> reasoningItem(thinking).ifPresent(items::add);
                 case TextContent text -> {
                     String fallbackId = textIndex == 0 ? "msg_pi_" + index : "msg_pi_" + index + "_" + textIndex;
                     textIndex++;
@@ -222,48 +252,45 @@ public final class ResponsesRequest {
                 case ToolCall call -> items.add(functionCall(call, differentModel));
             }
         }
-        if (items.isEmpty()) {
-            return false;
-        }
-        items.forEach(out::add);
-        return true;
+        return items;
     }
 
     /**
      * The reasoning item kept in the thinking signature. Thinking only reaches here from the same model, and
      * that model's thinking always carries one; a block without a readable item has nothing to replay.
      */
-    private static @Nullable ObjectNode reasoningItem(ThinkingContent thinking) {
+    private static Optional<ResponseInputItem> reasoningItem(ThinkingContent thinking) {
         String signature = thinking.signature();
         if (signature == null || signature.isEmpty()) {
-            return null;
+            return Optional.empty();
         }
         try {
-            return Json.MAPPER.readTree(signature) instanceof ObjectNode item ? item : null;
-        } catch (JacksonException e) {
-            return null;
+            var item = ObjectMappers.jsonMapper().readTree(signature);
+            return item.isObject()
+                    ? Optional.of(ObjectMappers.jsonMapper().treeToValue(item, ResponseInputItem.class))
+                    : Optional.empty();
+        } catch (JsonProcessingException e) {
+            return Optional.empty();
         }
     }
 
-    private static ObjectNode outputMessage(TextContent text, String fallbackId) {
+    private static ResponseInputItem outputMessage(TextContent text, String fallbackId) {
         TextSignature signature = TextSignature.parse(text.signature());
         String id = signature == null ? fallbackId : signature.id();
         if (id.length() > MAX_ID_LENGTH) {
             id = "msg_" + Text.shortHash(id);
         }
-        ObjectNode item = Json.MAPPER.createObjectNode();
-        item.put("type", "message");
-        item.put("role", "assistant");
-        ObjectNode part = item.putArray("content").addObject();
-        part.put("type", "output_text");
-        part.put("text", Text.sanitizeSurrogates(text.text()));
-        part.putArray("annotations");
-        item.put("status", "completed");
-        item.put("id", id);
+        var message = ResponseOutputMessage.builder()
+                .id(id)
+                .status(ResponseOutputMessage.Status.COMPLETED)
+                .addContent(ResponseOutputText.builder()
+                        .text(Text.sanitizeSurrogates(text.text()))
+                        .annotations(List.of())
+                        .build());
         if (signature != null && signature.phase() != null) {
-            item.put("phase", signature.phase());
+            message.phase(ResponseOutputMessage.Phase.of(signature.phase()));
         }
-        return item;
+        return ResponseInputItem.ofResponseOutputMessage(message.build());
     }
 
     /**
@@ -271,35 +298,34 @@ public final class ResponsesRequest {
      * the call came from another model of this provider, so OpenAI does not check it against reasoning items
      * it never saw, and when it is not a function call id.
      */
-    private static ObjectNode functionCall(ToolCall call, boolean differentModel) {
+    private static ResponseInputItem functionCall(ToolCall call, boolean differentModel) {
         String id = call.id();
         int separator = id.indexOf('|');
         String callId = separator < 0 ? id : id.substring(0, separator);
         @Nullable String itemId = separator < 0 ? null : itemIdPart(id.substring(separator + 1));
-        ObjectNode item = Json.MAPPER.createObjectNode();
-        item.put("type", "function_call");
+        var item = ResponseFunctionToolCall.builder()
+                .callId(callId)
+                .name(call.name())
+                .status(ResponseFunctionToolCall.Status.COMPLETED)
+                .arguments(Json.MAPPER.writeValueAsString(call.arguments()));
         if (itemId != null && !differentModel && itemId.startsWith("fc_")) {
-            item.put("id", itemId);
+            item.id(itemId);
         }
-        item.put("call_id", callId);
-        item.put("name", call.name());
-        item.put("status", "completed");
-        item.put("arguments", Json.MAPPER.writeValueAsString(call.arguments()));
-        return item;
+        return ResponseInputItem.ofFunctionCall(item.build());
     }
 
-    private static boolean convertToolResult(Model model, ToolResultMessage result, ArrayNode out) {
+    private static ResponseInputItem convertToolResult(Model model, ToolResultMessage result) {
         String id = result.toolCallId();
         int separator = id.indexOf('|');
-        ObjectNode item = out.addObject();
-        item.put("type", "function_call_output");
-        item.put("call_id", separator < 0 ? id : id.substring(0, separator));
-        item.set("output", toolResultOutput(model, result.content()));
-        return true;
+        return ResponseInputItem.ofFunctionCallOutput(ResponseInputItem.FunctionCallOutput.builder()
+                .callId(separator < 0 ? id : id.substring(0, separator))
+                .output(toolResultOutput(model, result.content()))
+                .build());
     }
 
     /** Text alone goes as a string; with images the model can see, as a list of input parts. */
-    private static JsonNode toolResultOutput(Model model, List<UserContent> content) {
+    private static ResponseInputItem.FunctionCallOutput.Output toolResultOutput(
+            Model model, List<UserContent> content) {
         var texts = new ArrayList<String>();
         var images = new ArrayList<ImageContent>();
         for (UserContent block : content) {
@@ -312,40 +338,38 @@ public final class ResponsesRequest {
         boolean hasText = !text.isBlank();
         if (images.isEmpty() || !model.acceptsImages()) {
             String result = hasText ? text : images.isEmpty() ? EMPTY_RESULT : IMAGE_ONLY_RESULT;
-            return Json.MAPPER.getNodeFactory().stringNode(Text.sanitizeSurrogates(result));
+            return ResponseInputItem.FunctionCallOutput.Output.ofString(Text.sanitizeSurrogates(result));
         }
-        ArrayNode parts = Json.MAPPER.createArrayNode();
+        var parts = new ArrayList<ResponseFunctionCallOutputItem>();
         if (hasText) {
-            parts.add(inputText(text));
+            parts.add(ResponseFunctionCallOutputItem.ofInputText(
+                    ResponseInputTextContent.builder().text(Text.sanitizeSurrogates(text)).build()));
         }
-        images.forEach(image -> parts.add(inputImage(image)));
-        return parts;
+        images.forEach(image -> parts.add(ResponseFunctionCallOutputItem.ofInputImage(
+                ResponseInputImageContent.builder()
+                        .detail(ResponseInputImageContent.Detail.AUTO)
+                        .imageUrl(OpenAiRequest.dataUrl(image))
+                        .build())));
+        return ResponseInputItem.FunctionCallOutput.Output.ofResponseFunctionCallOutputItemList(parts);
     }
 
-    private static ArrayNode convertTools(List<Tool> tools) {
-        ArrayNode out = Json.MAPPER.createArrayNode();
-        for (Tool tool : tools) {
-            ObjectNode node = out.addObject();
-            node.put("type", "function");
-            node.put("name", tool.name());
-            node.put("description", tool.description());
-            node.set("parameters", tool.parameters());
-        }
-        return out;
+    private static List<com.openai.models.responses.Tool> convertTools(List<Tool> tools) {
+        return tools.stream()
+                .map(tool -> com.openai.models.responses.Tool.ofFunction(FunctionTool.builder()
+                        .name(tool.name())
+                        .description(tool.description())
+                        .parameters(FunctionTool.Parameters.builder()
+                                .putAllAdditionalProperties(OpenAiRequest.sdkProperties(tool.parameters()))
+                                .build())
+                        // The SDK requires a choice; piji leaves it to the server, as its schemas may not fit.
+                        .strict(ResponsesRequest.<Boolean>missing())
+                        .build()))
+                .toList();
     }
 
-    private static ObjectNode inputText(String text) {
-        ObjectNode node = Json.MAPPER.createObjectNode();
-        node.put("type", "input_text");
-        node.put("text", Text.sanitizeSurrogates(text));
-        return node;
-    }
-
-    private static ObjectNode inputImage(ImageContent image) {
-        ObjectNode node = Json.MAPPER.createObjectNode();
-        node.put("type", "input_image");
-        node.put("detail", "auto");
-        node.put("image_url", "data:" + image.mimeType() + ";base64," + image.data());
-        return node;
+    /** A field that is left out of the request. */
+    @SuppressWarnings("unchecked")
+    private static <T> JsonField<T> missing() {
+        return (JsonField<T>) JsonMissing.of();
     }
 }

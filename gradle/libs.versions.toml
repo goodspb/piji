@@ -2,10 +2,12 @@
 java = "21"
 jackson = "3.3.1"
 anthropic = "3.27.0"
+openai = "5.13.0"
 jspecify = "1.0.1"
 junit = "6.1.3"
 assertj = "3.27.7"
 graalvm-native = "1.1.21"
+extra-java-module-info = "1.14.2"
 picocli = "4.7.7"
 jline = "4.7.1"
 snakeyaml-engine = "3.2"
@@ -13,6 +15,7 @@ snakeyaml-engine = "3.2"
 [libraries]
 jackson-databind = { module = "tools.jackson.core:jackson-databind", version.ref = "jackson" }
 anthropic-java-core = { module = "com.anthropic:anthropic-java-core", version.ref = "anthropic" }
+openai-java-core = { module = "com.openai:openai-java-core", version.ref = "openai" }
 jspecify = { module = "org.jspecify:jspecify", version.ref = "jspecify" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
@@ -22,6 +25,7 @@ picocli = { module = "info.picocli:picocli", version.ref = "picocli" }
 jline-reader = { module = "org.jline:jline-reader", version.ref = "jline" }
 jline-terminal = { module = "org.jline:jline-terminal", version.ref = "jline" }
 snakeyaml-engine = { module = "org.snakeyaml:snakeyaml-engine", version.ref = "snakeyaml-engine" }
+extra-java-module-info = { module = "org.gradlex:extra-java-module-info", version.ref = "extra-java-module-info" }
 
 [plugins]
 graalvm-native = { id = "org.graalvm.buildtools.native", version.ref = "graalvm-native" }

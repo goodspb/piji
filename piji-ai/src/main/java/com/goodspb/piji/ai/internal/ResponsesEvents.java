@@ -1,19 +1,26 @@
 package com.goodspb.piji.ai.internal;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.goodspb.piji.ai.AssistantStream;
 import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.Usage;
-import com.goodspb.piji.ai.internal.SseReader.SseEvent;
-import java.util.ArrayList;
+import com.openai.core.JsonField;
+import com.openai.core.JsonValue;
+import com.openai.core.ObjectMappers;
+import com.openai.models.responses.Response;
+import com.openai.models.responses.ResponseFunctionToolCall;
+import com.openai.models.responses.ResponseOutputItem;
+import com.openai.models.responses.ResponseReasoningItem;
+import com.openai.models.responses.ResponseStreamEvent;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.JsonNode;
 
 /**
  * Turns the events of an OpenAI Responses stream into {@link AssistantStream} calls, following pi's
@@ -25,7 +32,7 @@ import tools.jackson.databind.JsonNode;
  * item's final text at that point; blocks here only grow, so the final text is used to complete what was
  * streamed when it continues it.
  */
-public final class ResponsesEvents implements SseRunner.Handler {
+public final class ResponsesEvents {
 
     /** Separates the parts of a reasoning summary. */
     static final String SUMMARY_SEPARATOR = "\n\n";
@@ -59,51 +66,41 @@ public final class ResponsesEvents implements SseRunner.Handler {
     }
 
     /**
-     * Handles one server-sent event.
+     * Handles one event. Fields are read leniently, since compatible endpoints leave some out.
      *
-     * @param sse the event
-     * @return {@code true}: the stream ends when the server closes it
-     * @throws ProviderException if the event reports an error or cannot be read
+     * @param event the event; types that carry nothing new (created, in_progress, annotations, ...) are skipped
+     * @throws ProviderException if the event reports an error
      */
-    @Override
-    public boolean accept(SseEvent sse) {
-        String data = sse.data().strip();
-        if (data.isEmpty() || data.equals("[DONE]")) {
-            return true;
-        }
-        JsonNode event;
-        try {
-            event = Json.MAPPER.readTree(data);
-        } catch (JacksonException e) {
-            throw new ProviderException("Could not parse event: " + e.getOriginalMessage() + "; data=" + data);
-        }
+    public void accept(ResponseStreamEvent event) {
         out.start();
-        int outputIndex = event.path("output_index").asInt(-1);
-        switch (event.path("type").asString("")) {
-            case "response.output_item.added" -> slot(outputIndex, event.path("item"));
-            case "response.reasoning_summary_text.delta" -> summaryDelta(outputIndex, event.path("delta").asString(""));
-            case "response.reasoning_summary_part.done" -> {
-                if (slots.get(outputIndex) instanceof Slot slot && slot.kind == Kind.THINKING) {
-                    slot.separatorPending = true;
-                }
+        event.outputItemAdded().ifPresent(
+                e -> e._item().asKnown().ifPresent(item -> slot(indexOf(e._outputIndex()), item)));
+        event.reasoningSummaryTextDelta().ifPresent(
+                e -> summaryDelta(indexOf(e._outputIndex()), textOf(e._delta())));
+        event.reasoningSummaryPartDone().ifPresent(e -> {
+            if (slots.get(indexOf(e._outputIndex())) instanceof Slot slot && slot.kind == Kind.THINKING) {
+                slot.separatorPending = true;
             }
-            case "response.reasoning_text.delta" -> delta(outputIndex, Kind.THINKING, event.path("delta").asString(""));
-            case "response.output_text.delta", "response.refusal.delta" ->
-                    delta(outputIndex, Kind.TEXT, event.path("delta").asString(""));
-            case "response.function_call_arguments.delta" ->
-                    delta(outputIndex, Kind.TOOL_CALL, event.path("delta").asString(""));
-            case "response.function_call_arguments.done" ->
-                    complete(outputIndex, Kind.TOOL_CALL, event.path("arguments").asString(""));
-            case "response.output_item.done" -> itemDone(outputIndex, event.path("item"));
-            case "response.completed", "response.incomplete" -> finalizeResponse(event.path("response"));
-            case "error" -> throw new ProviderException("Error Code " + event.path("code").asString("unknown") + ": "
-                    + event.path("message").asString("Unknown error"));
-            case "response.failed" -> throw new ProviderException(failure(event.path("response")));
-            default -> {
-                // Other events (created, in_progress, content_part, annotations, ...) carry nothing new.
-            }
-        }
-        return true;
+        });
+        event.reasoningTextDelta().ifPresent(
+                e -> delta(indexOf(e._outputIndex()), Kind.THINKING, textOf(e._delta())));
+        event.outputTextDelta().ifPresent(e -> delta(indexOf(e._outputIndex()), Kind.TEXT, textOf(e._delta())));
+        event.refusalDelta().ifPresent(e -> delta(indexOf(e._outputIndex()), Kind.TEXT, textOf(e._delta())));
+        event.functionCallArgumentsDelta().ifPresent(
+                e -> delta(indexOf(e._outputIndex()), Kind.TOOL_CALL, textOf(e._delta())));
+        event.functionCallArgumentsDone().ifPresent(
+                e -> complete(indexOf(e._outputIndex()), Kind.TOOL_CALL, textOf(e._arguments())));
+        event.outputItemDone().ifPresent(
+                e -> e._item().asKnown().ifPresent(item -> itemDone(indexOf(e._outputIndex()), item)));
+        event.completed().ifPresent(e -> finalizeResponse(e._response().asKnown()));
+        event.incomplete().ifPresent(e -> finalizeResponse(e._response().asKnown()));
+        event.error().ifPresent(e -> {
+            throw new ProviderException("Error Code " + e._code().asKnown().orElse("unknown") + ": "
+                    + e._message().asKnown().orElse("Unknown error"));
+        });
+        event.failed().ifPresent(e -> {
+            throw new ProviderException(failure(e._response().asKnown()));
+        });
     }
 
     /**
@@ -112,7 +109,6 @@ public final class ResponsesEvents implements SseRunner.Handler {
      *
      * @throws ProviderException if the stream ended early or with an unfinished tool call
      */
-    @Override
     public void finish() {
         if (!terminal) {
             throw new ProviderException("OpenAI Responses stream ended before a terminal response event");
@@ -132,35 +128,30 @@ public final class ResponsesEvents implements SseRunner.Handler {
 
     // ---- items ---------------------------------------------------------------------------------------
 
-    private @Nullable Slot slot(int outputIndex, JsonNode item) {
+    private @Nullable Slot slot(int outputIndex, ResponseOutputItem item) {
         Slot existing = slots.get(outputIndex);
         if (existing != null) {
             return existing;
         }
-        Slot slot = switch (item.path("type").asString("")) {
-            case "reasoning" -> new Slot(Kind.THINKING, out.thinkingStart());
-            case "message" -> new Slot(Kind.TEXT, out.textStart());
-            case "function_call" -> {
-                String id = item.path("call_id").asString("") + "|" + item.path("id").asString("");
-                String name = item.path("name").asString("");
-                int index = out.toolCallStart(id, name);
-                unfinishedToolCalls.add(index);
-                toolCallNames.put(index, name + " (" + id + ")");
-                hasToolCalls = true;
-                yield new Slot(Kind.TOOL_CALL, index);
-            }
-            default -> null;
-        };
-        if (slot == null) {
+        Slot slot;
+        if (item.isReasoning()) {
+            slot = new Slot(Kind.THINKING, out.thinkingStart());
+        } else if (item.isMessage()) {
+            slot = new Slot(Kind.TEXT, out.textStart());
+        } else if (item.isFunctionCall()) {
+            ResponseFunctionToolCall call = item.asFunctionCall();
+            String id = textOf(call._callId()) + "|" + textOf(call._id());
+            String name = textOf(call._name());
+            int index = out.toolCallStart(id, name);
+            unfinishedToolCalls.add(index);
+            toolCallNames.put(index, name + " (" + id + ")");
+            hasToolCalls = true;
+            slot = new Slot(Kind.TOOL_CALL, index);
+            send(slot, textOf(call._arguments()));
+        } else {
             return null;
         }
         slots.put(outputIndex, slot);
-        if (slot.kind == Kind.TOOL_CALL) {
-            String arguments = item.path("arguments").asString("");
-            if (!arguments.isEmpty()) {
-                send(slot, arguments);
-            }
-        }
         return slot;
     }
 
@@ -206,33 +197,32 @@ public final class ResponsesEvents implements SseRunner.Handler {
         }
     }
 
-    private void itemDone(int outputIndex, JsonNode item) {
+    private void itemDone(int outputIndex, ResponseOutputItem item) {
         Slot slot = slot(outputIndex, item);
         if (slot == null) {
             return;
         }
         switch (slot.kind) {
             case THINKING -> {
-                String summary = joinTexts(item.path("summary"), "text", SUMMARY_SEPARATOR);
-                complete(slot, summary.isEmpty() ? joinTexts(item.path("content"), "text", SUMMARY_SEPARATOR) : summary);
-                out.thinkingSignature(slot.index, Json.MAPPER.writeValueAsString(item));
+                item.reasoning().ifPresent(reasoning -> complete(slot, reasoningText(reasoning)));
+                item._json().ifPresent(json -> out.thinkingSignature(slot.index, write(json)));
                 out.thinkingEnd(slot.index);
             }
             case TEXT -> {
-                var text = new StringBuilder();
-                for (JsonNode part : item.path("content")) {
-                    text.append(part.path("type").asString("").equals("refusal")
-                            ? part.path("refusal").asString("")
-                            : part.path("text").asString(""));
-                }
-                complete(slot, text.toString());
-                String phase = item.path("phase").asString("");
-                out.textSignature(slot.index,
-                        new TextSignature(item.path("id").asString(""), phase.isEmpty() ? null : phase).encode());
+                item.message().ifPresent(message -> {
+                    var text = new StringBuilder();
+                    for (var part : message._content().asKnown().orElse(List.of())) {
+                        part.outputText().ifPresent(output -> text.append(textOf(output._text())));
+                        part.refusal().ifPresent(refusal -> text.append(textOf(refusal._refusal())));
+                    }
+                    complete(slot, text.toString());
+                    String phase = message._phase().asKnown().map(value -> value.asString()).orElse(null);
+                    out.textSignature(slot.index, new TextSignature(textOf(message._id()), phase).encode());
+                });
                 out.textEnd(slot.index);
             }
             case TOOL_CALL -> {
-                complete(slot, item.path("arguments").asString(""));
+                item.functionCall().ifPresent(call -> complete(slot, textOf(call._arguments())));
                 unfinishedToolCalls.remove(slot.index);
                 out.toolCallEnd(slot.index);
             }
@@ -240,12 +230,32 @@ public final class ResponsesEvents implements SseRunner.Handler {
         slots.remove(outputIndex);
     }
 
-    private static String joinTexts(JsonNode parts, String field, String separator) {
-        List<String> texts = new ArrayList<>();
-        for (JsonNode part : parts) {
-            texts.add(part.path(field).asString(""));
+    /** The summary, else the reasoning itself, which open models return. */
+    private static String reasoningText(ResponseReasoningItem item) {
+        String summary = item._summary().asKnown().orElse(List.of()).stream()
+                .map(part -> textOf(part._text()))
+                .collect(Collectors.joining(SUMMARY_SEPARATOR));
+        return summary.isEmpty()
+                ? item._content().asKnown().orElse(List.of()).stream()
+                        .map(part -> textOf(part._text()))
+                        .collect(Collectors.joining(SUMMARY_SEPARATOR))
+                : summary;
+    }
+
+    private static int indexOf(JsonField<Long> outputIndex) {
+        return outputIndex.asKnown().map(Long::intValue).orElse(-1);
+    }
+
+    private static String textOf(JsonField<String> field) {
+        return field.asKnown().orElse("");
+    }
+
+    private static String write(JsonValue value) {
+        try {
+            return ObjectMappers.jsonMapper().writeValueAsString(value);
+        } catch (JsonProcessingException e) {
+            throw new ProviderException("Could not keep a reasoning item: " + e.getOriginalMessage());
         }
-        return String.join(separator, texts);
     }
 
     // ---- response ------------------------------------------------------------------------------------
@@ -254,19 +264,19 @@ public final class ResponsesEvents implements SseRunner.Handler {
      * Reads usage and maps the status to a stop reason. An incomplete response keeps its reason, so running
      * out of output tokens and content filtering stay apart.
      */
-    private void finalizeResponse(JsonNode response) {
+    private void finalizeResponse(Optional<Response> response) {
         terminal = true;
-        JsonNode usage = response.path("usage");
-        if (usage.isObject()) {
-            JsonNode details = usage.path("input_tokens_details");
-            long cacheRead = details.path("cached_tokens").asLong(0);
-            long cacheWrite = details.path("cache_write_tokens").asLong(0);
+        response.flatMap(r -> r._usage().asKnown()).ifPresent(usage -> {
+            var details = usage._inputTokensDetails().asKnown();
+            long cacheRead = details.flatMap(d -> d._cachedTokens().asKnown()).orElse(0L);
+            long cacheWrite = details.flatMap(d -> d._cacheWriteTokens().asKnown()).orElse(0L);
             // input_tokens includes cached and cache-write tokens.
-            long input = Math.max(0, usage.path("input_tokens").asLong(0) - cacheRead - cacheWrite);
-            out.usage(Usage.of(input, usage.path("output_tokens").asLong(0), cacheRead, cacheWrite, model.cost()));
-        }
-        String status = response.path("status").asString("");
-        String reason = response.path("incomplete_details").path("reason").asString("");
+            long input = Math.max(0, usage._inputTokens().asKnown().orElse(0L) - cacheRead - cacheWrite);
+            out.usage(Usage.of(
+                    input, usage._outputTokens().asKnown().orElse(0L), cacheRead, cacheWrite, model.cost()));
+        });
+        String status = response.flatMap(r -> r._status().asKnown()).map(value -> value.asString()).orElse("");
+        String reason = incompleteReason(response);
         errorMessage = null;
         stopReason = switch (status) {
             case "incomplete" -> {
@@ -286,13 +296,21 @@ public final class ResponsesEvents implements SseRunner.Handler {
         }
     }
 
-    private static String failure(JsonNode response) {
-        JsonNode error = response.path("error");
-        if (error.isObject()) {
-            return error.path("code").asString("unknown") + ": " + error.path("message").asString("no message");
-        }
-        String reason = response.path("incomplete_details").path("reason").asString("");
-        return reason.isEmpty() ? "Unknown error (no error details in response)" : "incomplete: " + reason;
+    private static String incompleteReason(Optional<Response> response) {
+        return response.flatMap(r -> r._incompleteDetails().asKnown())
+                .flatMap(details -> details._reason().asKnown())
+                .map(value -> value.asString())
+                .orElse("");
+    }
+
+    private static String failure(Optional<Response> response) {
+        return response.flatMap(r -> r._error().asKnown())
+                .map(error -> error._code().asKnown().map(code -> code.asString()).orElse("unknown") + ": "
+                        + error._message().asKnown().orElse("no message"))
+                .orElseGet(() -> {
+                    String reason = incompleteReason(response);
+                    return reason.isEmpty() ? "Unknown error (no error details in response)" : "incomplete: " + reason;
+                });
     }
 
     private enum Kind { THINKING, TEXT, TOOL_CALL }

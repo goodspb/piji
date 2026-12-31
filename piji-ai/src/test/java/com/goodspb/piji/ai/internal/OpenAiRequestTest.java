@@ -54,8 +54,13 @@ class OpenAiRequestTest {
         return new ToolResultMessage(id, "read", List.of(content), null, false, Instant.EPOCH);
     }
 
+    /** The JSON the SDK sends for a request; it adds {@code stream} itself. */
+    static ObjectNode body(Model model, Context context, StreamOptions options) {
+        return json(AnthropicRequestTest.sdkJson(OpenAiRequest.build(model, context, options, null)._body()));
+    }
+
     static ObjectNode build(Model model, List<? extends Message> messages) {
-        return OpenAiRequest.build(model, new Context(List.copyOf(messages)), StreamOptions.defaults());
+        return body(model, new Context(List.copyOf(messages)), StreamOptions.defaults());
     }
 
     @Nested
@@ -99,13 +104,13 @@ class OpenAiRequestTest {
 
         @Test
         void basicFields() {
-            var body = OpenAiRequest.build(OPENAI, Context.of("Be terse.", List.of(), List.of(UserMessage.of("Hi"))),
+            var body = body(OPENAI, Context.of("Be terse.", List.of(), List.of(UserMessage.of("Hi"))),
                     StreamOptions.defaults().withTemperature(0.3).withMaxTokens(500));
 
             assertThat(body).isEqualTo(Json.MAPPER.readTree("""
                     {"model":"openai-model",
                      "messages":[{"role":"system","content":"Be terse."},{"role":"user","content":"Hi"}],
-                     "stream":true,"stream_options":{"include_usage":true},"store":false,
+                     "stream_options":{"include_usage":true},"store":false,
                      "max_completion_tokens":500,"temperature":0.3}"""));
         }
 
@@ -120,7 +125,7 @@ class OpenAiRequestTest {
 
         @Test
         void reasoningModelsOnOpenAiGetADeveloperMessage() {
-            var body = OpenAiRequest.build(OPENAI_REASONING,
+            var body = body(OPENAI_REASONING,
                     Context.of("Rules.", List.of(), List.of(UserMessage.of("Hi"))), StreamOptions.defaults());
 
             assertThat(body.at("/messages/0/role").asString()).isEqualTo("developer");
@@ -131,7 +136,7 @@ class OpenAiRequestTest {
             var tool = new Tool("read", "Reads a file", json("""
                     {"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}"""));
 
-            var body = OpenAiRequest.build(OPENAI, Context.of(null, List.of(tool), List.of(UserMessage.of("Hi"))),
+            var body = body(OPENAI, Context.of(null, List.of(tool), List.of(UserMessage.of("Hi"))),
                     StreamOptions.defaults());
 
             assertThat(body.get("tools")).isEqualTo(Json.MAPPER.readTree("""
@@ -144,7 +149,7 @@ class OpenAiRequestTest {
     class Thinking {
 
         private ObjectNode build(Model model, ThinkingLevel level) {
-            return OpenAiRequest.build(model, new Context(List.of(UserMessage.of("Hi"))),
+            return body(model, new Context(List.of(UserMessage.of("Hi"))),
                     StreamOptions.defaults().withThinking(level));
         }
 

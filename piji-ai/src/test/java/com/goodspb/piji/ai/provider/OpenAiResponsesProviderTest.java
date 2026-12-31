@@ -6,6 +6,7 @@ import com.goodspb.piji.ai.Api;
 import com.goodspb.piji.ai.AssistantEvent;
 import com.goodspb.piji.ai.AssistantEventStream;
 import com.goodspb.piji.ai.AssistantMessage;
+import com.goodspb.piji.ai.CancellationToken;
 import com.goodspb.piji.ai.Context;
 import com.goodspb.piji.ai.InputType;
 import com.goodspb.piji.ai.Model;
@@ -25,6 +26,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -101,6 +103,7 @@ class OpenAiResponsesProviderTest {
         var request = server.lastRequest();
         assertThat(request.path()).isEqualTo("/v1/responses");
         assertThat(request.header("authorization")).isEqualTo("Bearer sk-test");
+        assertThat(request.body().path("stream").asBoolean()).isTrue();
         assertThat(request.body().path("store").asBoolean(true)).isFalse();
         assertThat(request.body().at("/reasoning/effort").asString()).isEqualTo("medium");
         assertThat(request.body().at("/input/0/role").asString()).isEqualTo("developer");
@@ -158,8 +161,39 @@ class OpenAiResponsesProviderTest {
     }
 
     @Test
-    void urlHelper() {
-        assertThat(OpenAiResponsesProvider.responsesUri("https://api.openai.com/v1/"))
-                .hasToString("https://api.openai.com/v1/responses");
+    void localServersNeedNoKey() {
+        server.fixture("reasoning-tool-call.sse");
+
+        provider.stream(model.withBaseUrl(server.baseUrl() + "/v1/"), hello(), StreamOptions.defaults()).result();
+
+        assertThat(server.lastRequest().path()).isEqualTo("/v1/responses");
+        assertThat(server.lastRequest().header("authorization")).isNull();
+    }
+
+    @Test
+    void cancellingMidStreamAborts() {
+        var release = new CountDownLatch(1);
+        server.stalled("""
+                data: {"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"m"}}
+
+                data: {"type":"response.output_text.delta","output_index":0,"delta":"Hel"}
+
+                """, release);
+        var cancel = CancellationToken.create();
+        var events = new ArrayList<AssistantEvent>();
+
+        try (var stream = provider.stream(model, hello(), options().withCancel(cancel))) {
+            for (AssistantEvent event : stream) {
+                events.add(event);
+                if (event instanceof AssistantEvent.TextDelta) {
+                    cancel.cancel();
+                }
+            }
+        } finally {
+            release.countDown();
+        }
+
+        assertThat(events.getLast().partial().stopReason()).isEqualTo(StopReason.ABORTED);
+        assertThat(events.getLast().partial().text()).isEqualTo("Hel");
     }
 }

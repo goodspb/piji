@@ -7,6 +7,7 @@ import org.gradle.plugins.ide.eclipse.model.ProjectDependency
 plugins {
     java
     eclipse
+    id("org.gradlex.extra-java-module-info")
 }
 
 group = "com.goodspb"
@@ -18,6 +19,14 @@ java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(javaVersion)
     }
+}
+
+// The OpenAI SDK's jars name no module, and Gradle leaves such jars off the module path. This names them, for
+// piji's build only: the published modules depend on the original jars.
+extraJavaModuleInfo {
+    failOnMissingModuleInfo = false
+    automaticModule("com.openai:openai-java-core", "openai.java.core")
+    automaticModule("com.openai:openai-java-runtime", "openai.java.runtime")
 }
 
 tasks.withType<JavaCompile>().configureEach {

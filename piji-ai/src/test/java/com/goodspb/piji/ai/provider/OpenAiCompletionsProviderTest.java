@@ -107,6 +107,7 @@ class OpenAiCompletionsProviderTest {
         assertThat(request.path()).isEqualTo("/v1/chat/completions");
         assertThat(request.header("authorization")).isEqualTo("Bearer sk-test");
         assertThat(request.body().path("model").asString()).isEqualTo("openai-test");
+        assertThat(request.body().path("stream").asBoolean()).isTrue();
         assertThat(request.body().at("/stream_options/include_usage").asBoolean()).isTrue();
     }
 
@@ -251,11 +252,61 @@ class OpenAiCompletionsProviderTest {
     }
 
     @Test
-    void urlHelpers() {
-        assertThat(OpenAiCompletionsProvider.completionsUri("https://api.openai.com/v1/"))
-                .hasToString("https://api.openai.com/v1/chat/completions");
+    void aTrailingSlashInTheBaseUrlIsAccepted() {
+        server.fixture("text.sse");
+
+        provider.stream(model("openai", false).withBaseUrl(server.baseUrl() + "/v1/"), hello(), withKey()).result();
+
+        assertThat(server.lastRequest().path()).isEqualTo("/v1/chat/completions");
+    }
+
+    @Test
+    void nullErrorsAndUnknownFieldsInChunksAreIgnored() {
+        server.status(200, """
+                data: {"id":"c","error":null,"x_extra":{"a":1},"choices":[{"index":0,"delta":{"content":"Hi"}}]}
+
+                data: {"id":"c","error":null,"choices":[{"index":0,"delta":{},"finish_reason":"stop",\
+                "usage":{"prompt_tokens":10,"completion_tokens":2,"cached_tokens":4}}]}
+
+                data: [DONE]
+
+                """, Map.of("content-type", "text/event-stream"));
+
+        var message = provider.stream(model("moonshot", false), hello(), withKey()).result();
+
+        assertThat(message.stopReason()).isEqualTo(StopReason.STOP);
+        assertThat(message.text()).isEqualTo("Hi");
+        assertThat(message.usage().input()).isEqualTo(6);
+        assertThat(message.usage().cacheRead()).isEqualTo(4);
+    }
+
+    @Test
+    void ownHeadersReplaceTheDefaults() {
+        server.fixture("text.sse");
+        var options = withKey().withHeaders(Map.of("authorization", "Token t", "x-extra", "1"));
+
+        provider.stream(model("openai", false), hello(), options).result();
+
+        assertThat(server.lastRequest().header("authorization")).isEqualTo("Token t");
+        assertThat(server.lastRequest().header("x-extra")).isEqualTo("1");
+    }
+
+    @Test
+    void localHosts() {
         assertThat(OpenAiCompletionsProvider.isLocal(URI.create("http://localhost:8080/v1"))).isTrue();
         assertThat(OpenAiCompletionsProvider.isLocal(URI.create("http://[::1]:8080/v1"))).isTrue();
         assertThat(OpenAiCompletionsProvider.isLocal(URI.create("https://api.deepseek.com"))).isFalse();
+    }
+
+    @Test
+    void anErrorEndsTheStream() {
+        var broken = new OpenAiCompletionsProvider(CLIENT, name -> {
+            throw new AssertionError("broken setup");
+        });
+
+        var message = broken.stream(model("openai", false), hello(), StreamOptions.defaults()).result();
+
+        assertThat(message.stopReason()).isEqualTo(StopReason.ERROR);
+        assertThat(message.errorMessage()).contains("broken setup");
     }
 }

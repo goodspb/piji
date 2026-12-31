@@ -1,7 +1,6 @@
 package com.goodspb.piji.ai.internal;
 
 import com.anthropic.core.JsonValue;
-import com.anthropic.core.ObjectMappers;
 import com.anthropic.models.messages.Base64ImageSource;
 import com.anthropic.models.messages.CacheControlEphemeral;
 import com.anthropic.models.messages.ContentBlockParam;
@@ -16,7 +15,6 @@ import com.anthropic.models.messages.ThinkingConfigEnabled;
 import com.anthropic.models.messages.ToolResultBlockParam;
 import com.anthropic.models.messages.ToolUnion;
 import com.anthropic.models.messages.ToolUseBlockParam;
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.goodspb.piji.ai.AssistantContent;
 import com.goodspb.piji.ai.AssistantMessage;
 import com.goodspb.piji.ai.Context;
@@ -421,12 +419,7 @@ public final class AnthropicRequest {
         return out;
     }
 
-    /** Converts a value to the SDK's JSON type, which is built on Jackson 2 while piji uses Jackson 3. */
     private static JsonValue sdkValue(JsonNode node) {
-        try {
-            return JsonValue.fromJsonNode(ObjectMappers.jsonMapper().readTree(node.toString()));
-        } catch (JsonProcessingException e) {
-            throw new IllegalArgumentException("Not valid JSON: " + node, e);
-        }
+        return JsonValue.fromJsonNode(SdkJson.toSdk(node));
     }
 }

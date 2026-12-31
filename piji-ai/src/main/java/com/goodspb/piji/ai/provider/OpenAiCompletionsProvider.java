@@ -9,16 +9,11 @@ import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.StreamOptions;
 import com.goodspb.piji.ai.internal.ApiKeys;
 import com.goodspb.piji.ai.internal.Http;
-import com.goodspb.piji.ai.internal.Json;
-import com.goodspb.piji.ai.internal.OpenAiEvents;
 import com.goodspb.piji.ai.internal.OpenAiRequest;
+import com.goodspb.piji.ai.internal.OpenAiRunner;
 import com.goodspb.piji.ai.internal.ProviderException;
-import com.goodspb.piji.ai.internal.SseRunner;
 import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -26,8 +21,8 @@ import java.util.function.UnaryOperator;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The OpenAI Chat Completions API ({@code POST <baseUrl>/chat/completions} with streaming), for OpenAI and
- * the many compatible endpoints: DeepSeek, Qwen (DashScope), Moonshot, OpenRouter, and local servers such as
+ * The OpenAI Chat Completions API ({@code POST <baseUrl>/chat/completions} with streaming), through the official
+ * OpenAI SDK, for OpenAI and the many compatible endpoints: DeepSeek, Qwen (DashScope), Moonshot, OpenRouter, and local servers such as
  * llama.cpp, vLLM or Ollama. Differences between them are detected from the model's provider id and base URL.
  *
  * <p>The API key comes from {@link StreamOptions#apiKey()}, else the environment variable named after the
@@ -71,39 +66,21 @@ public final class OpenAiCompletionsProvider implements ApiProvider {
         var stream = new AssistantStream(model, options.cancel());
         Thread.ofVirtual()
                 .name("piji-openai-" + THREADS.incrementAndGet())
-                .start(() -> SseRunner.run(
+                .start(() -> OpenAiRunner.completions(
                         stream,
                         client == null ? Http.sharedClient() : client,
-                        () -> request(model, context, options),
-                        "OpenAI-compatible",
+                        model,
                         options.retry(),
-                        out -> new OpenAiEvents(out, model)));
+                        () -> OpenAiRequest.build(model, context, options, apiKey(model, options))));
         return stream;
     }
 
-    private HttpRequest request(Model model, Context context, StreamOptions options) {
-        URI uri = completionsUri(model.baseUrl());
+    private @Nullable String apiKey(Model model, StreamOptions options) {
         String apiKey = ApiKeys.find(options.apiKey(), model.provider(), env);
-        if (apiKey == null && !isLocal(uri)) {
+        if (apiKey == null && !isLocal(URI.create(model.baseUrl()))) {
             throw new ProviderException(ApiKeys.missing(model.provider(), model.provider()));
         }
-        var body = OpenAiRequest.build(model, context, options);
-        var builder = HttpRequest.newBuilder(uri)
-                .header("content-type", "application/json")
-                .header("accept", "text/event-stream");
-        if (apiKey != null) {
-            builder.header("authorization", "Bearer " + apiKey);
-        }
-        for (Map<String, String> headers : List.of(model.headers(), options.headers())) {
-            headers.forEach(builder::setHeader);
-        }
-        return builder.POST(HttpRequest.BodyPublishers.ofString(Json.MAPPER.writeValueAsString(body))).build();
-    }
-
-    /** The base URL includes the version path, as in {@code https://api.openai.com/v1}. */
-    static URI completionsUri(String baseUrl) {
-        String base = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
-        return URI.create(base + "/chat/completions");
+        return apiKey;
     }
 
     static boolean isLocal(URI uri) {

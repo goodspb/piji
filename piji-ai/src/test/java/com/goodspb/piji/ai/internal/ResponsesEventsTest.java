@@ -4,6 +4,7 @@ import static com.goodspb.piji.ai.internal.AnthropicRequestTest.json;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.goodspb.piji.ai.AssistantEvent;
 import com.goodspb.piji.ai.AssistantMessage;
 import com.goodspb.piji.ai.AssistantStream;
@@ -12,7 +13,8 @@ import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.ai.ThinkingContent;
 import com.goodspb.piji.ai.ToolCall;
-import com.goodspb.piji.ai.internal.SseReader.SseEvent;
+import com.openai.core.ObjectMappers;
+import com.openai.models.responses.ResponseStreamEvent;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -29,7 +31,11 @@ class ResponsesEventsTest {
 
     private void feed(String... data) {
         for (String item : data) {
-            events.accept(new SseEvent(null, item.replace("\n", "")));
+            try {
+                events.accept(ObjectMappers.jsonMapper().readValue(item, ResponseStreamEvent.class));
+            } catch (JsonProcessingException e) {
+                throw new AssertionError(e);
+            }
         }
     }
 

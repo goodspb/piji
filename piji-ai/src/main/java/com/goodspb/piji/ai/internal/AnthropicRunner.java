@@ -65,8 +65,9 @@ public final class AnthropicRunner {
             }
         } catch (AnthropicException e) {
             fail(stream, new ProviderException("Could not read the Anthropic response: " + e.getMessage()));
-        } catch (Exception | LinkageError e) {
-            // A LinkageError means an SDK dependency is missing or too old; without this the stream never ends.
+        } catch (Throwable e) {
+            // Errors too: the SDK throws them when a dependency or, in a native image, reflection metadata is
+            // missing, and a stream that nobody ends blocks its reader forever.
             stream.fail(e);
         } finally {
             // A cancel that interrupted this thread after the last read must not leak further.

@@ -1,15 +1,21 @@
 package com.goodspb.piji.ai.internal;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.goodspb.piji.ai.AssistantStream;
 import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.Usage;
 import com.goodspb.piji.ai.internal.SseReader.SseEvent;
+import com.openai.core.JsonValue;
+import com.openai.core.ObjectMappers;
+import com.openai.models.chat.completions.ChatCompletionChunk;
+import com.openai.models.completions.CompletionUsage;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.jspecify.annotations.Nullable;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.JsonNode;
 
 /**
  * Turns the chunks of an OpenAI-compatible Chat Completions stream into {@link AssistantStream} calls,
@@ -20,7 +26,7 @@ import tools.jackson.databind.JsonNode;
  * {@link OpenAiRequest#REASONING_FIELDS} carries it, and the field name is kept as the block's signature so
  * the reasoning goes back in the same field.
  */
-public final class OpenAiEvents implements SseRunner.Handler {
+public final class OpenAiEvents {
 
     /** The data of the last event of a stream. */
     private static final String DONE = "[DONE]";
@@ -55,7 +61,6 @@ public final class OpenAiEvents implements SseRunner.Handler {
      * @return {@code false} after the closing {@code [DONE]} event, {@code true} otherwise
      * @throws ProviderException if the chunk reports an error or cannot be read
      */
-    @Override
     public boolean accept(SseEvent sse) {
         String data = sse.data().strip();
         if (data.equals(DONE)) {
@@ -64,48 +69,50 @@ public final class OpenAiEvents implements SseRunner.Handler {
         if (data.isEmpty()) {
             return true;
         }
-        JsonNode chunk;
+        ChatCompletionChunk chunk;
         try {
-            chunk = Json.MAPPER.readTree(data);
-        } catch (JacksonException e) {
+            JsonNode node = ObjectMappers.jsonMapper().readTree(data);
+            JsonNode error = node.path("error");
+            if (error.isObject()) {
+                // OpenRouter and some proxies report failures inside the stream.
+                String message = error.path("message").asText("");
+                throw new ProviderException("Stream error: " + (message.isBlank() ? error.toString() : message));
+            }
+            chunk = ObjectMappers.jsonMapper().treeToValue(node, ChatCompletionChunk.class);
+        } catch (JsonProcessingException e) {
             throw new ProviderException("Could not parse chunk: " + e.getOriginalMessage() + "; data=" + data);
         }
-        JsonNode error = chunk.path("error");
-        if (error.isObject()) {
-            // OpenRouter and some proxies report failures inside the stream.
-            String message = error.path("message").asString("");
-            throw new ProviderException("Stream error: " + (message.isBlank() ? error.toString() : message));
-        }
         out.start();
-        JsonNode choice = chunk.path("choices").path(0);
-        JsonNode usage = chunk.path("usage");
-        if (!usage.isObject()) {
-            // Moonshot puts usage on the choice.
-            usage = choice.path("usage");
-        }
-        if (usage.isObject()) {
-            out.usage(parseUsage(usage));
-        }
-        if (choice.isMissingNode()) {
-            return true;
-        }
-        String finish = choice.path("finish_reason").asString("");
-        if (!finish.isEmpty()) {
-            mapFinishReason(finish);
-        }
-        JsonNode delta = choice.path("delta");
-        if (delta.isObject()) {
-            // Reasoning first: some proxies send reasoning and answer in one delta, and thinking comes first.
-            reasoning(delta);
-            String content = delta.path("content").asString("");
-            if (!content.isEmpty()) {
-                out.textDelta(textIndex(), content);
-            }
-            for (JsonNode call : delta.path("tool_calls")) {
-                toolCall(call);
-            }
-        }
+        Optional<ChatCompletionChunk.Choice> first =
+                chunk._choices().asKnown().flatMap(choices -> choices.stream().findFirst());
+        chunk._usage().asKnown()
+                // Moonshot puts usage on the choice.
+                .or(() -> first.flatMap(OpenAiEvents::choiceUsage))
+                .ifPresent(usage -> out.usage(parseUsage(usage)));
+        first.ifPresent(choice -> {
+            choice._finishReason().asKnown().map(reason -> reason.asString())
+                    .filter(reason -> !reason.isEmpty())
+                    .ifPresent(this::mapFinishReason);
+            choice._delta().asKnown().ifPresent(this::delta);
+        });
         return true;
+    }
+
+    private void delta(ChatCompletionChunk.Choice.Delta delta) {
+        // Reasoning first: some proxies send reasoning and answer in one delta, and thinking comes first.
+        reasoning(delta);
+        String content = delta._content().asKnown().orElse("");
+        if (!content.isEmpty()) {
+            out.textDelta(textIndex(), content);
+        }
+        delta._toolCalls().asKnown().orElse(List.of()).forEach(this::toolCall);
+    }
+
+    private static Optional<CompletionUsage> choiceUsage(ChatCompletionChunk.Choice choice) {
+        JsonValue usage = choice._allProperties().get("usage");
+        return usage == null || usage.asObject().isEmpty()
+                ? Optional.empty()
+                : Optional.ofNullable(usage.convert(CompletionUsage.class));
     }
 
     /**
@@ -114,7 +121,6 @@ public final class OpenAiEvents implements SseRunner.Handler {
      *
      * @throws ProviderException if the stream ended without a finish reason
      */
-    @Override
     public void finish() {
         if (!finished) {
             throw new ProviderException("Stream ended without finish_reason");
@@ -128,9 +134,10 @@ public final class OpenAiEvents implements SseRunner.Handler {
         }
     }
 
-    private void reasoning(JsonNode delta) {
+    private void reasoning(ChatCompletionChunk.Choice.Delta delta) {
+        Map<String, JsonValue> fields = delta._allProperties();
         for (String field : OpenAiRequest.REASONING_FIELDS) {
-            String text = delta.path(field).asString("");
+            String text = textOf(fields.get(field));
             if (!text.isEmpty()) {
                 Integer index = thinkingIndex;
                 if (index == null) {
@@ -154,15 +161,16 @@ public final class OpenAiEvents implements SseRunner.Handler {
         return index;
     }
 
-    private void toolCall(JsonNode call) {
-        int streamIndex = call.path("index").asInt(toolCalls.size());
-        JsonNode function = call.path("function");
+    private void toolCall(ChatCompletionChunk.Choice.Delta.ToolCall call) {
+        int streamIndex = call._index().asKnown().map(Long::intValue).orElse(toolCalls.size());
+        var function = call._function().asKnown();
         Integer index = toolCalls.get(streamIndex);
         if (index == null) {
-            index = out.toolCallStart(call.path("id").asString(""), function.path("name").asString(""));
+            index = out.toolCallStart(
+                    call._id().asKnown().orElse(""), function.flatMap(f -> f._name().asKnown()).orElse(""));
             toolCalls.put(streamIndex, index);
         }
-        String arguments = function.path("arguments").asString("");
+        String arguments = function.flatMap(f -> f._arguments().asKnown()).orElse("");
         if (!arguments.isEmpty()) {
             out.toolCallDelta(index, arguments);
         }
@@ -187,22 +195,27 @@ public final class OpenAiEvents implements SseRunner.Handler {
      * top-level {@code cached_tokens}. They are part of {@code prompt_tokens}, so they are taken out of the
      * input count.
      */
-    private Usage parseUsage(JsonNode usage) {
-        long prompt = usage.path("prompt_tokens").asLong(0);
-        JsonNode details = usage.path("prompt_tokens_details");
-        long cacheRead = firstCount(
-                details.path("cached_tokens"), usage.path("prompt_cache_hit_tokens"), usage.path("cached_tokens"));
-        long cacheWrite = details.path("cache_write_tokens").asLong(0);
+    private Usage parseUsage(CompletionUsage usage) {
+        long prompt = usage._promptTokens().asKnown().orElse(0L);
+        var details = usage._promptTokensDetails().asKnown();
+        long cacheRead = details.flatMap(d -> d._cachedTokens().asKnown())
+                .or(() -> countOf(usage._allProperties().get("prompt_cache_hit_tokens")))
+                .or(() -> countOf(usage._allProperties().get("cached_tokens")))
+                .orElse(0L);
+        long cacheWrite = details.flatMap(d -> d._cacheWriteTokens().asKnown()).orElse(0L);
         long input = Math.max(0, prompt - cacheRead - cacheWrite);
-        return Usage.of(input, usage.path("completion_tokens").asLong(0), cacheRead, cacheWrite, model.cost());
+        return Usage.of(input, usage._completionTokens().asKnown().orElse(0L), cacheRead, cacheWrite, model.cost());
     }
 
-    private static long firstCount(JsonNode... candidates) {
-        for (JsonNode candidate : candidates) {
-            if (candidate.isNumber()) {
-                return candidate.asLong();
-            }
-        }
-        return 0;
+    private static Optional<Long> countOf(@Nullable JsonValue value) {
+        return value != null && value.asNumber().isPresent() && value.asNumber().get() instanceof Number number
+                ? Optional.of(number.longValue())
+                : Optional.empty();
+    }
+
+    private static String textOf(@Nullable JsonValue value) {
+        return value != null && value.asString().isPresent() && value.asString().get() instanceof String text
+                ? text
+                : "";
     }
 }

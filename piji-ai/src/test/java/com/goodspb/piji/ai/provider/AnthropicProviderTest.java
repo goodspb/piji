@@ -296,4 +296,16 @@ class AnthropicProviderTest {
             assertThat(server.lastRequest().path()).isEqualTo("/proxy/v1/messages");
         }
     }
+
+    @Test
+    void anErrorEndsTheStream() {
+        var broken = new AnthropicProvider(CLIENT, name -> {
+            throw new AssertionError("broken setup");
+        });
+
+        var message = broken.stream(model, hello(), StreamOptions.defaults()).result();
+
+        assertThat(message.stopReason()).isEqualTo(StopReason.ERROR);
+        assertThat(message.errorMessage()).contains("broken setup");
+    }
 }
