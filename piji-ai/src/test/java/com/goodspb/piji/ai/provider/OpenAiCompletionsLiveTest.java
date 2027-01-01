@@ -32,7 +32,7 @@ class OpenAiCompletionsLiveTest {
     }
 
     private static final Model MODEL = new Model(
-            env("PIJI_OPENAI_MODEL", "gpt-5-mini"), "Live", env("PIJI_OPENAI_PROVIDER", "openai"),
+            env("PIJI_OPENAI_MODEL", "gpt-6-luna"), "Live", env("PIJI_OPENAI_PROVIDER", "openai"),
             Api.OPENAI_COMPLETIONS, env("PIJI_OPENAI_BASE_URL", "https://api.openai.com/v1"), false,
             Set.of(InputType.TEXT), 128_000, 1024, ModelCost.FREE, Map.of());
 
