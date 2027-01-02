@@ -1,16 +1,26 @@
-package com.goodspb.piji.coding.compaction;
+package com.goodspb.piji.session.compaction;
 
-/** The summarization prompts, taken verbatim from Pi's {@code core/compaction/compaction.ts} and {@code utils.ts}. */
-final class CompactionPrompts {
+/**
+ * What the model is asked when it writes a summary. The defaults suit an agent that works on a task; they are taken
+ * verbatim from Pi's {@code core/compaction/compaction.ts} and {@code utils.ts}.
+ *
+ * @param system the system prompt
+ * @param summarize the instructions for a first summary, placed after the conversation
+ * @param update the instructions for updating the summary in {@code <previous-summary>} tags with new messages
+ * @param turnPrefix the instructions for summarizing the start of a turn whose end is kept
+ */
+public record CompactionPrompts(String system, String summarize, String update, String turnPrefix) {
 
-    static final String SYSTEM = """
+    /** The default system prompt. */
+    public static final String SYSTEM = """
             You are a context summarization assistant. Your task is to read a conversation between a user and an \
             AI assistant, then produce a structured summary following the exact format specified.
 
             Do NOT continue the conversation. Do NOT respond to any questions in the conversation. ONLY output the \
             structured summary.""";
 
-    static final String SUMMARIZE = """
+    /** The default instructions for a first summary. */
+    public static final String SUMMARIZE = """
             The messages above are a conversation to summarize. Create a structured context checkpoint summary \
             that another LLM will use to continue the work.
 
@@ -83,10 +93,12 @@ final class CompactionPrompts {
 
             Keep each section concise. Preserve exact file paths, function names, and error messages.""";
 
-    static final String UPDATE = "The messages above are NEW conversation messages to incorporate into the existing "
-            + "summary provided in <previous-summary> tags.\n\n" + UPDATE_INSTRUCTIONS;
+    /** The default instructions for updating a summary. */
+    public static final String UPDATE = "The messages above are NEW conversation messages to incorporate into the "
+            + "existing summary provided in <previous-summary> tags.\n\n" + UPDATE_INSTRUCTIONS;
 
-    static final String TURN_PREFIX = """
+    /** The default instructions for the start of a split turn. */
+    public static final String TURN_PREFIX = """
             The messages above are earlier context from an ongoing conversation. Later messages are stored \
             separately and do not need to be reconstructed.
 
@@ -104,5 +116,7 @@ final class CompactionPrompts {
 
             Only summarize information explicitly present above. Do not infer or recreate later messages.""";
 
-    private CompactionPrompts() {}
+    /** The default prompts. */
+    public static final CompactionPrompts DEFAULT =
+            new CompactionPrompts(SYSTEM, SUMMARIZE, UPDATE, TURN_PREFIX);
 }

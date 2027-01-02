@@ -165,4 +165,19 @@ class CompactionPreparationTest {
         // system 20 + summary 10 + kept reply 100 + user 100 + reply 100
         assertThat(preparation.tokensBefore()).isEqualTo(330);
     }
+
+    @Test
+    void anOlderCompactionInTheKeptRangeTakesNoRoom() {
+        var session = SessionManager.inMemory(dir);
+        String kept = session.appendMessage(user(100));
+        String reply = session.appendMessage(assistant(100));
+        session.appendCompaction("first", kept, 200, SystemMessage.of("p".repeat(1600)));
+        session.appendMessage(user(100));
+        session.appendCompaction("second", kept, 300, null);
+        session.appendMessage(user(100));
+        session.appendMessage(assistant(100));
+
+        // The three newest messages take 300; the first compaction between them and the reply is not in the context.
+        assertThat(prepare(session, 350).firstKeptEntryId()).isEqualTo(reply);
+    }
 }

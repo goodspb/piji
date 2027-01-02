@@ -1,7 +1,6 @@
 /**
- * Context compaction, a port of Pi's: when the conversation nears the model's context window, the older part is
- * replaced by a summary and the recent part is kept. This package estimates context size, picks where to cut and
- * turns the conversation into text for the summary.
+ * Compaction of coding sessions: applies {@link com.goodspb.piji.session.compaction} to the entries of a session
+ * and keeps track of the files the compacted part read and changed.
  */
 @NullMarked
 package com.goodspb.piji.coding.compaction;

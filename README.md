@@ -128,7 +128,7 @@ piji is library-first. The CLI sits on top of three modules you can use on their
 |---|---|
 | `piji-ai` | Streaming LLM API: messages, providers (Anthropic, OpenAI Responses, Google Gemini, OpenAI-compatible), model registry, tool schemas |
 | `piji-agent` | The agent loop: tool calls, steering and follow-up messages, abort, events |
-| `piji-session` | The messages a session adds to a conversation, such as summaries of older history |
+| `piji-session` | For long-lived conversations: compaction of any list of messages, and the messages a session adds |
 | `piji-coding-agent` | Coding tools, system prompt, context files, skills, prompts, settings, sessions and compaction |
 
 See [Install](#the-libraries) for the Maven coordinates.

@@ -1,4 +1,4 @@
-package com.goodspb.piji.coding.compaction;
+package com.goodspb.piji.session.compaction;
 
 import com.goodspb.piji.agent.AgentMessage;
 import com.goodspb.piji.agent.LlmMessage;
@@ -12,11 +12,12 @@ import com.goodspb.piji.ai.ThinkingContent;
 import com.goodspb.piji.ai.Tool;
 import com.goodspb.piji.ai.ToolCall;
 import com.goodspb.piji.ai.ToolResultMessage;
+import com.goodspb.piji.ai.Transcripts;
 import com.goodspb.piji.ai.Usage;
 import com.goodspb.piji.ai.UserContent;
 import com.goodspb.piji.ai.UserMessage;
-import com.goodspb.piji.coding.CodingMessage;
-import com.goodspb.piji.session.SessionMessage;
+import com.goodspb.piji.session.ContextMessage;
+import com.goodspb.piji.session.SessionMessage.CompactionSummary;
 import java.util.List;
 import java.util.Optional;
 import org.jspecify.annotations.Nullable;
@@ -65,26 +66,89 @@ public final class ContextTokens {
 
     /**
      * Estimates a message's size at a token per four characters, rounded up. Images count as 4800 characters;
-     * thinking and tool calls count, and so do the sections and added tools of a system message. A bash
-     * execution counts its command and output, or nothing when it is excluded from context.
+     * thinking and tool calls count, and so do the sections and added tools of a system message. A
+     * {@link ContextMessage} says its size itself.
      *
      * @param message a transcript message
      * @return the estimated tokens, 0 for messages the model does not see
      */
     public static long estimate(AgentMessage message) {
-        long chars = switch (message) {
-            case LlmMessage(SystemMessage system) -> systemChars(system);
-            case LlmMessage(UserMessage user) -> contentChars(user.content());
-            case LlmMessage(AssistantMessage assistant) -> assistantChars(assistant.content());
-            case LlmMessage(ToolResultMessage result) -> contentChars(result.content());
-            case SessionMessage.CustomMessage custom -> contentChars(custom.content());
-            case CodingMessage.BashExecution bash ->
-                    bash.excludeFromContext() ? 0 : textChars(bash.command()) + textChars(bash.output());
-            case SessionMessage.BranchSummary summary -> textChars(summary.summary());
-            case SessionMessage.CompactionSummary summary -> textChars(summary.summary());
+        return switch (message) {
+            case LlmMessage(SystemMessage system) -> tokens(systemChars(system));
+            case LlmMessage(UserMessage user) -> estimateContent(user.content());
+            case LlmMessage(AssistantMessage assistant) -> tokens(assistantChars(assistant.content()));
+            case LlmMessage(ToolResultMessage result) -> estimateContent(result.content());
+            case ContextMessage context -> context.estimatedTokens();
             default -> 0;
         };
-        return (chars + CHARS_PER_TOKEN - 1) / CHARS_PER_TOKEN;
+    }
+
+    /**
+     * Estimates the size of text and images, as {@link #estimate(AgentMessage)} does for a user message.
+     *
+     * @param content the content
+     * @return the estimated tokens
+     */
+    public static long estimateContent(List<UserContent> content) {
+        return tokens(contentChars(content));
+    }
+
+    /**
+     * Estimates the size of some text.
+     *
+     * @param parts the text; parts are measured together, then rounded up once
+     * @return the estimated tokens
+     */
+    public static long estimateText(String... parts) {
+        long chars = 0;
+        for (String part : parts) {
+            chars += textChars(part);
+        }
+        return tokens(chars);
+    }
+
+    /**
+     * The size of a context that may have been compacted. The newest usage measures it only if that response came
+     * after the {@link CompactionSummary} at its head: kept responses measured the old, larger context. Otherwise
+     * every message is estimated, with the current system message.
+     *
+     * @param messages the context
+     * @return the estimated context tokens
+     */
+    public static long contextSize(List<? extends AgentMessage> messages) {
+        int previous = CompactionPlan.previousCompaction(messages);
+        if (previous < 0 || !(messages.get(previous) instanceof CompactionSummary summary)) {
+            return contextSize(messages, 0);
+        }
+        int firstNew = previous + 1;
+        while (firstNew < messages.size() && !(messages.get(firstNew) instanceof LlmMessage(AssistantMessage reply)
+                && reply.timestamp().isAfter(summary.timestamp()))) {
+            firstNew++;
+        }
+        return contextSize(messages, firstNew);
+    }
+
+    /**
+     * The size of a context, for a caller that knows which messages came after the last compaction.
+     *
+     * @param messages the context
+     * @param firstNew the index of the first message added since the last compaction; usage before it is ignored
+     * @return the estimated context tokens
+     */
+    public static long contextSize(List<? extends AgentMessage> messages, int firstNew) {
+        Estimate estimate = estimate(messages);
+        Integer measured = estimate.lastUsageIndex();
+        if (measured != null && measured >= firstNew) {
+            return estimate.tokens();
+        }
+        long tokens = 0;
+        for (AgentMessage message : messages) {
+            if (!(message instanceof LlmMessage(SystemMessage system))) {
+                tokens += estimate(message);
+            }
+        }
+        return tokens + Transcripts.currentSystemMessage(AgentMessage.llmMessages(messages))
+                .map(system -> estimate(AgentMessage.of(system))).orElse(0L);
     }
 
     /**
@@ -130,6 +194,10 @@ public final class ContextTokens {
      * @param lastUsageIndex the index of the measured response, or {@code null} when nothing was measured
      */
     public record Estimate(long tokens, long usageTokens, long trailingTokens, @Nullable Integer lastUsageIndex) {}
+
+    private static long tokens(long chars) {
+        return (chars + CHARS_PER_TOKEN - 1) / CHARS_PER_TOKEN;
+    }
 
     private static long systemChars(SystemMessage system) {
         long chars = textChars(system.content());

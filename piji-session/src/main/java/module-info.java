@@ -6,4 +6,5 @@ module com.goodspb.piji.session {
     requires static transitive org.jspecify;
 
     exports com.goodspb.piji.session;
+    exports com.goodspb.piji.session.compaction;
 }

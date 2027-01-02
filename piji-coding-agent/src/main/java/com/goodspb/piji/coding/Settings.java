@@ -1,8 +1,8 @@
 package com.goodspb.piji.coding;
 
 import com.goodspb.piji.ai.ThinkingLevel;
-import com.goodspb.piji.coding.compaction.CompactionSettings;
 import com.goodspb.piji.coding.extension.ProcessExtension;
+import com.goodspb.piji.session.compaction.CompactionSettings;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;

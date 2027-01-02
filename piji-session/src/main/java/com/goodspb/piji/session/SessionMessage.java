@@ -7,6 +7,7 @@ import com.goodspb.piji.ai.Message;
 import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.ai.UserContent;
 import com.goodspb.piji.ai.UserMessage;
+import com.goodspb.piji.session.compaction.ContextTokens;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -68,6 +69,11 @@ public sealed interface SessionMessage extends ContextMessage {
         public List<Message> toLlm() {
             return List.of(new UserMessage(content, timestamp));
         }
+
+        @Override
+        public long estimatedTokens() {
+            return ContextTokens.estimateContent(content);
+        }
     }
 
     /**
@@ -88,6 +94,11 @@ public sealed interface SessionMessage extends ContextMessage {
         public List<Message> toLlm() {
             return userText(BRANCH_SUMMARY_PREFIX + summary + BRANCH_SUMMARY_SUFFIX, timestamp);
         }
+
+        @Override
+        public long estimatedTokens() {
+            return ContextTokens.estimateText(summary);
+        }
     }
 
     /**
@@ -107,6 +118,11 @@ public sealed interface SessionMessage extends ContextMessage {
         @Override
         public List<Message> toLlm() {
             return userText(COMPACTION_SUMMARY_PREFIX + summary + COMPACTION_SUMMARY_SUFFIX, timestamp);
+        }
+
+        @Override
+        public long estimatedTokens() {
+            return ContextTokens.estimateText(summary);
         }
     }
 

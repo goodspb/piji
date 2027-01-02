@@ -3,8 +3,8 @@ package com.goodspb.piji.coding;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.goodspb.piji.ai.ThinkingLevel;
-import com.goodspb.piji.coding.compaction.CompactionSettings;
 import com.goodspb.piji.coding.extension.ProcessExtension;
+import com.goodspb.piji.session.compaction.CompactionSettings;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;

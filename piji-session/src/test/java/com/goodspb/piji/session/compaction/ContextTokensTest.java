@@ -1,10 +1,10 @@
-package com.goodspb.piji.coding.compaction;
+package com.goodspb.piji.session.compaction;
 
-import static com.goodspb.piji.coding.compaction.Messages.assistant;
-import static com.goodspb.piji.coding.compaction.Messages.call;
-import static com.goodspb.piji.coding.compaction.Messages.result;
-import static com.goodspb.piji.coding.compaction.Messages.toolCalls;
-import static com.goodspb.piji.coding.compaction.Messages.user;
+import static com.goodspb.piji.session.compaction.Messages.assistant;
+import static com.goodspb.piji.session.compaction.Messages.call;
+import static com.goodspb.piji.session.compaction.Messages.result;
+import static com.goodspb.piji.session.compaction.Messages.toolCalls;
+import static com.goodspb.piji.session.compaction.Messages.user;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.goodspb.piji.agent.AgentMessage;

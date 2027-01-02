@@ -1,4 +1,4 @@
-package com.goodspb.piji.coding.compaction;
+package com.goodspb.piji.session.compaction;
 
 import static org.assertj.core.api.Assertions.assertThat;
 

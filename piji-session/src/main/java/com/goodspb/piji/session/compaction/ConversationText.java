@@ -1,4 +1,4 @@
-package com.goodspb.piji.coding.compaction;
+package com.goodspb.piji.session.compaction;
 
 import com.goodspb.piji.ai.AssistantContent;
 import com.goodspb.piji.ai.AssistantMessage;

@@ -1,4 +1,4 @@
-package com.goodspb.piji.coding.compaction;
+package com.goodspb.piji.session.compaction;
 
 /**
  * When to compact and how much to keep, Pi's {@code CompactionSettings}.

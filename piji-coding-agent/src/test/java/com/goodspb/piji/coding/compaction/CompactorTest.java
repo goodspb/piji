@@ -17,6 +17,8 @@ import com.goodspb.piji.ai.SystemMessage;
 import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.ai.provider.FauxProvider;
+import com.goodspb.piji.session.compaction.CompactionException;
+import com.goodspb.piji.session.compaction.CompactionPrompts;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;

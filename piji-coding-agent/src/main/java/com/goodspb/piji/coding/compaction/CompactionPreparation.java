@@ -2,28 +2,21 @@ package com.goodspb.piji.coding.compaction;
 
 import com.goodspb.piji.agent.AgentMessage;
 import com.goodspb.piji.agent.LlmMessage;
-import com.goodspb.piji.ai.AssistantMessage;
-import com.goodspb.piji.ai.SystemMessage;
-import com.goodspb.piji.ai.ToolResultMessage;
-import com.goodspb.piji.ai.Transcripts;
 import com.goodspb.piji.ai.UserMessage;
-import com.goodspb.piji.coding.CodingMessage;
 import com.goodspb.piji.coding.session.SessionContexts;
 import com.goodspb.piji.coding.session.SessionEntry;
 import com.goodspb.piji.coding.session.SessionEntry.CompactionEntry;
-import com.goodspb.piji.session.SessionMessage;
+import com.goodspb.piji.session.ContextMessage;
+import com.goodspb.piji.session.compaction.CompactionPlan;
+import com.goodspb.piji.session.compaction.ContextTokens;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 
 /**
- * What a compaction will summarize and keep, Pi's {@code prepareCompaction}. Walking back from the newest message,
- * about {@code keepRecentTokens} are kept; the older messages since the last compaction are summarized.
- *
- * <p>The cut falls on a user or assistant message, never on a tool result, so a tool call stays with its result.
- * When it falls inside a turn (on an assistant message after the user message that started it), the turn is
- * <em>split</em>: the part of the turn before the cut is summarized separately as the turn's context.
+ * What a compaction of a session's branch will summarize and keep, Pi's {@code prepareCompaction}: a
+ * {@link CompactionPlan} for the messages of the branch, with the cut given as a session entry.
  *
  * @param firstKeptEntryId the first entry the context keeps
  * @param messagesToSummarize the messages folded into the summary, without system messages
@@ -70,28 +63,9 @@ public record CompactionPreparation(
         if (!path.isEmpty() && path.getLast() instanceof CompactionEntry) {
             return Optional.empty();
         }
-        List<SessionEntry> entries = SessionContexts.contextEntries(path);
-        // The newest compaction comes first in the context entries; an older one in its kept range adds nothing.
-        CompactionEntry previous = !entries.isEmpty() && entries.getFirst() instanceof CompactionEntry c ? c : null;
-        int start = previous == null ? 0 : 1;
-        long tokensBefore = tokensBefore(path, entries);
-        CutPoint cut = CutPoint.find(entries, start, entries.size(), keepRecentTokens);
-        if (cut.firstKept() >= entries.size()) {
-            return Optional.empty();
-        }
-        int historyEnd = cut.split() ? cut.turnStart() : cut.firstKept();
-        List<AgentMessage> toSummarize = conversation(entries.subList(start, historyEnd));
-        List<AgentMessage> turnPrefix = cut.split()
-                ? conversation(entries.subList(cut.turnStart(), cut.firstKept()))
-                : List.of();
-        if (toSummarize.isEmpty() && turnPrefix.isEmpty()) {
-            return Optional.empty();
-        }
-        var compacted = new ArrayList<AgentMessage>(toSummarize);
-        compacted.addAll(turnPrefix);
-        FileOperations files = FileOperations.of(compacted, previous == null ? null : previous.details());
-        return Optional.of(new CompactionPreparation(entries.get(cut.firstKept()).id(), toSummarize, turnPrefix,
-                cut.split(), tokensBefore, previous == null ? null : previous.summary(), files));
+        BranchMessages branch = BranchMessages.of(path);
+        return CompactionPlan.of(branch.messages(), keepRecentTokens, branch.tokens())
+                .map(plan -> of(branch, plan));
     }
 
     /**
@@ -103,147 +77,84 @@ public record CompactionPreparation(
      * @return the estimated context tokens
      */
     public static long contextTokens(List<SessionEntry> path) {
-        return tokensBefore(path, SessionContexts.contextEntries(path));
+        return BranchMessages.of(path).tokens();
     }
 
-    private static long tokensBefore(List<SessionEntry> path, List<SessionEntry> entries) {
-        var messages = new ArrayList<AgentMessage>();
-        var sources = new ArrayList<SessionEntry>();
-        for (int i = 0; i < entries.size(); i++) {
-            if (i > 0 && entries.get(i) instanceof CompactionEntry) {
-                continue;
-            }
-            for (AgentMessage message : SessionContexts.messages(entries.get(i))) {
-                messages.add(message);
-                sources.add(entries.get(i));
-            }
+    private static CompactionPreparation of(BranchMessages branch, CompactionPlan plan) {
+        List<SessionEntry> entries = branch.entries();
+        int cut = branch.sources().get(plan.firstKept());
+        int firstKept = cut;
+        // Entries just before the cut that add nothing to the context, such as a model change, move with it.
+        while (firstKept > 0 && !(entries.get(firstKept - 1) instanceof CompactionEntry)
+                && SessionContexts.messages(entries.get(firstKept - 1)).isEmpty()) {
+            firstKept--;
         }
-        ContextTokens.Estimate estimate = ContextTokens.estimate(messages);
-        Integer measured = estimate.lastUsageIndex();
-        if (measured != null && path.indexOf(sources.get(measured)) > lastCompaction(path)) {
-            return estimate.tokens();
+        List<AgentMessage> toSummarize = plan.messagesToSummarize();
+        List<AgentMessage> turnPrefix = plan.turnPrefixMessages();
+        if (firstKept < cut && !plan.splitTurn()) {
+            // As in Pi, a cut that moved onto such an entry counts as inside the turn before it.
+            int turnStart = lastTurnStart(toSummarize);
+            turnPrefix = toSummarize.subList(turnStart, toSummarize.size());
+            toSummarize = toSummarize.subList(0, turnStart);
         }
-        var llm = new ArrayList<com.goodspb.piji.ai.Message>();
-        long tokens = 0;
-        for (AgentMessage message : messages) {
-            if (message instanceof LlmMessage(SystemMessage system)) {
-                llm.add(system);
-            } else {
-                tokens += ContextTokens.estimate(message);
-            }
-        }
-        Optional<SystemMessage> system = Transcripts.currentSystemMessage(llm);
-        return tokens + system.map(s -> ContextTokens.estimate(AgentMessage.of(s))).orElse(0L);
+        // The newest compaction comes first in the context entries.
+        var previous = entries.getFirst() instanceof CompactionEntry compaction ? compaction.details() : null;
+        var compacted = new ArrayList<>(toSummarize);
+        compacted.addAll(turnPrefix);
+        return new CompactionPreparation(entries.get(firstKept).id(), toSummarize, turnPrefix,
+                !turnPrefix.isEmpty(), plan.tokensBefore(), plan.previousSummary(),
+                FileOperations.of(compacted, previous));
     }
 
-    private static int lastCompaction(List<SessionEntry> path) {
-        for (int i = path.size() - 1; i >= 0; i--) {
-            if (path.get(i) instanceof CompactionEntry) {
+    /** The index of the last message that starts a turn, or the size of the list when none does. */
+    private static int lastTurnStart(List<AgentMessage> messages) {
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            if (messages.get(i) instanceof LlmMessage(UserMessage user) || messages.get(i) instanceof ContextMessage) {
                 return i;
             }
         }
-        return -1;
-    }
-
-    /** The conversation messages of some context entries: no compactions and no system messages. */
-    private static List<AgentMessage> conversation(List<SessionEntry> entries) {
-        var messages = new ArrayList<AgentMessage>();
-        for (SessionEntry entry : entries) {
-            if (entry instanceof CompactionEntry) {
-                continue;
-            }
-            for (AgentMessage message : SessionContexts.messages(entry)) {
-                if (!(message instanceof LlmMessage(SystemMessage system))) {
-                    messages.add(message);
-                }
-            }
-        }
-        return messages;
+        return messages.size();
     }
 
     /**
-     * Where to cut, Pi's {@code findCutPoint}.
+     * The context of a branch as messages that know which entry they come from.
      *
-     * @param firstKept the index of the first entry to keep
-     * @param turnStart for a split turn, the index of the entry that started the turn; otherwise -1
-     * @param split whether the cut falls inside a turn
+     * @param entries the entries of the context
+     * @param messages the messages they add to it
+     * @param sources for each message, the index of its entry
+     * @param firstNew the index of the first message after the last compaction
      */
-    record CutPoint(int firstKept, int turnStart, boolean split) {
+    private record BranchMessages(List<SessionEntry> entries, List<AgentMessage> messages, List<Integer> sources,
+            int firstNew) {
 
-        /**
-         * Finds the cut among the context entries from {@code start} (inclusive) to {@code end} (exclusive): walk
-         * back from the newest entry adding up estimated sizes, and once {@code keepRecentTokens} is reached cut at
-         * the nearest valid point at or after that entry. Entries just before the cut that add nothing to the
-         * context, such as a model change, move with it.
-         */
-        static CutPoint find(List<SessionEntry> entries, int start, int end, int keepRecentTokens) {
-            var cutPoints = new ArrayList<Integer>();
-            for (int i = start; i < end; i++) {
-                if (!(entries.get(i) instanceof CompactionEntry)
-                        && SessionContexts.messages(entries.get(i)).stream().anyMatch(CutPoint::isCutPoint)) {
-                    cutPoints.add(i);
+        static BranchMessages of(List<SessionEntry> path) {
+            List<SessionEntry> entries = SessionContexts.contextEntries(path);
+            int newEntries = 0;
+            while (newEntries < path.size()
+                    && !(path.get(path.size() - 1 - newEntries) instanceof CompactionEntry)) {
+                newEntries++;
+            }
+            var messages = new ArrayList<AgentMessage>();
+            var sources = new ArrayList<Integer>();
+            int firstNew = 0;
+            for (int i = 0; i < entries.size(); i++) {
+                if (i == entries.size() - newEntries) {
+                    firstNew = messages.size();
                 }
-            }
-            if (cutPoints.isEmpty()) {
-                return new CutPoint(start, -1, false);
-            }
-            int cut = cutPoints.getFirst();
-            long kept = 0;
-            for (int i = end - 1; i >= start; i--) {
-                long tokens = ContextTokens.sum(SessionContexts.messages(entries.get(i)));
-                if (tokens == 0) {
+                // An older compaction in the newest one's kept range adds nothing.
+                if (i > 0 && entries.get(i) instanceof CompactionEntry) {
                     continue;
                 }
-                kept += tokens;
-                if (kept >= keepRecentTokens) {
-                    int at = i;
-                    // If the newest tool results alone exceed the budget, keep the call that made them.
-                    cut = cutPoints.stream().filter(candidate -> candidate >= at).findFirst()
-                            .orElse(cutPoints.getLast());
-                    break;
+                for (AgentMessage message : SessionContexts.messages(entries.get(i))) {
+                    messages.add(message);
+                    sources.add(i);
                 }
             }
-            while (cut > start) {
-                SessionEntry before = entries.get(cut - 1);
-                if (before instanceof CompactionEntry || !SessionContexts.messages(before).isEmpty()) {
-                    break;
-                }
-                cut--;
-            }
-            if (startsTurn(entries.get(cut))) {
-                return new CutPoint(cut, -1, false);
-            }
-            int turnStart = -1;
-            for (int i = cut; i >= start; i--) {
-                if (startsTurn(entries.get(i))) {
-                    turnStart = i;
-                    break;
-                }
-            }
-            return new CutPoint(cut, turnStart, turnStart != -1);
+            return new BranchMessages(entries, messages, sources, newEntries == 0 ? messages.size() : firstNew);
         }
 
-        /** A message the context can start at: anything that begins a turn, or a reply. */
-        private static boolean isCutPoint(AgentMessage message) {
-            return startsTurn(message) || message instanceof LlmMessage(AssistantMessage assistant);
-        }
-
-        private static boolean startsTurn(SessionEntry entry) {
-            return !(entry instanceof CompactionEntry)
-                    && SessionContexts.messages(entry).stream().anyMatch(CutPoint::startsTurn);
-        }
-
-        /** User messages, and the application messages that stand in for one, begin a turn. */
-        private static boolean startsTurn(AgentMessage message) {
-            return switch (message) {
-                case LlmMessage(UserMessage user) -> true;
-                case LlmMessage(ToolResultMessage result) -> false;
-                case SessionMessage.CustomMessage custom -> true;
-                case CodingMessage.BashExecution bash -> true;
-                case SessionMessage.BranchSummary summary -> true;
-                case SessionMessage.CompactionSummary summary -> true;
-                default -> false;
-            };
+        long tokens() {
+            return ContextTokens.contextSize(messages, firstNew);
         }
     }
 }

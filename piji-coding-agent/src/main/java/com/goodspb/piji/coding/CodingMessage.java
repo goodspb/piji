@@ -4,6 +4,7 @@ import com.goodspb.piji.ai.Message;
 import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.session.ContextMessage;
+import com.goodspb.piji.session.compaction.ContextTokens;
 import java.time.Instant;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
@@ -49,6 +50,11 @@ public sealed interface CodingMessage extends ContextMessage {
         public List<Message> toLlm() {
             return excludeFromContext ? List.of()
                     : List.of(new UserMessage(List.of(new TextContent(toText())), timestamp));
+        }
+
+        @Override
+        public long estimatedTokens() {
+            return excludeFromContext ? 0 : ContextTokens.estimateText(command, output);
         }
 
         /**

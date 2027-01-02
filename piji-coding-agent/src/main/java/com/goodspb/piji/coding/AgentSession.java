@@ -1,8 +1,8 @@
 package com.goodspb.piji.coding;
 
 import com.goodspb.piji.agent.Agent;
-import com.goodspb.piji.agent.AgentEvent;
 import com.goodspb.piji.agent.AgentContext;
+import com.goodspb.piji.agent.AgentEvent;
 import com.goodspb.piji.agent.AgentMessage;
 import com.goodspb.piji.agent.AgentOptions;
 import com.goodspb.piji.agent.AgentState;
@@ -22,7 +22,6 @@ import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.ai.Transcripts;
 import com.goodspb.piji.ai.UserContent;
 import com.goodspb.piji.ai.UserMessage;
-import com.goodspb.piji.coding.compaction.CompactionException;
 import com.goodspb.piji.coding.compaction.Compactor;
 import com.goodspb.piji.coding.extension.ExtensionCommand;
 import com.goodspb.piji.coding.internal.BashExecutor;
@@ -37,6 +36,7 @@ import com.goodspb.piji.coding.session.SessionEntry;
 import com.goodspb.piji.coding.session.SessionManager;
 import com.goodspb.piji.coding.tools.BashTool;
 import com.goodspb.piji.session.SessionMessage;
+import com.goodspb.piji.session.compaction.CompactionException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
