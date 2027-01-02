@@ -1,15 +1,21 @@
 package com.goodspb.piji.cli;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.IntSupplier;
 import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Renders Markdown one line at a time as it streams, after pi-tui's {@code Markdown} component: headings in
  * bold (level 1 also underlined, levels 1 and 2 without the hashes), fenced code blocks between muted fences
- * with their lines indented, list bullets, block quotes, rules, and inline bold, italic, code, strikethrough
- * and links. Only fences carry state from one line to the next; everything else is decided per line.
+ * with their lines indented, list bullets, block quotes, rules, tables, and inline bold, italic, code,
+ * strikethrough and links. Fences and tables carry state from one line to the next; everything else is decided per
+ * line. A table is held back until it ends, since its column widths depend on every row, and a line with a pipe
+ * until the next line shows whether it is a table header.
  */
 final class MarkdownLines {
 
@@ -21,28 +27,101 @@ final class MarkdownLines {
     private static final Pattern TASK = Pattern.compile("^\\[([ xX])]\\s+(.*)$");
     private static final String CODE_INDENT = "  ";
     private static final int MAX_RULE = 80;
+    private static final int DEFAULT_WIDTH = 80;
 
     private final Theme theme;
     private final IntSupplier width;
     private String fence = "";
+    /** A line that is a table header if a delimiter row follows. */
+    private @Nullable String header;
+    /** The source lines of the table in progress: the header, the delimiter row and the rows so far. */
+    private List<String> table = List.of();
 
     MarkdownLines(Theme theme, IntSupplier width) {
         this.theme = theme;
         this.width = width;
     }
 
-    /** Forgets an unclosed code block, for the next message. */
+    /** Forgets an unclosed code block and lines held back, for the next message. */
     void reset() {
         fence = "";
+        header = null;
+        table = List.of();
+    }
+
+    /**
+     * Renders a whole text, apart from the one being streamed.
+     *
+     * @param text the source text
+     * @return the lines to print
+     */
+    List<String> document(String text) {
+        var lines = new MarkdownLines(theme, width);
+        var rendered = new ArrayList<String>();
+        text.lines().forEach(line -> rendered.addAll(lines.render(line)));
+        rendered.addAll(lines.flush());
+        return List.copyOf(rendered);
     }
 
     /**
      * Renders one source line.
      *
      * @param line a line without its line break
-     * @return the line to print
+     * @return the lines to print, none while the line is held back
      */
-    String render(String line) {
+    List<String> render(String line) {
+        if (!table.isEmpty() && continuesTable(line)) {
+            table = append(table, line);
+            return List.of();
+        }
+        if (header != null && MarkdownTable.starts(header, line)) {
+            table = List.of(header, line);
+            header = null;
+            return List.of();
+        }
+        List<String> held = flush();
+        if (fence.isEmpty() && line.contains("|") && continuesTable(line)) {
+            header = line;
+            return held;
+        }
+        return append(held, single(line));
+    }
+
+    /**
+     * Ends the table in progress, if any, at the end of a text.
+     *
+     * @return the lines that were held back
+     */
+    List<String> flush() {
+        List<String> lines = header != null ? List.of(inline(header)) : table.isEmpty() ? List.of() : table();
+        header = null;
+        table = List.of();
+        return lines;
+    }
+
+    /** As in GitHub's Markdown, a table ends at a blank line or where another block starts. */
+    private static boolean continuesTable(String line) {
+        return !line.isBlank() && Stream.of(FENCE, HEADING, RULE, QUOTE, LIST)
+                .noneMatch(block -> block.matcher(line).matches());
+    }
+
+    private List<String> table() {
+        String first = table.getFirst().replace("\t", "    ");
+        int indent = first.length() - first.stripLeading().length();
+        int columns = width.getAsInt() <= 0 ? DEFAULT_WIDTH : width.getAsInt();
+        List<List<String>> rows = Stream.concat(Stream.of(first), table.stream().skip(2))
+                .map(row -> MarkdownTable.cells(row).stream().map(this::inline).toList()).toList();
+        List<String> lines = MarkdownTable.render(theme, rows, indent, columns);
+        return lines.isEmpty() ? table : lines;
+    }
+
+    private static List<String> append(List<String> lines, String line) {
+        var all = new ArrayList<>(lines);
+        all.add(line);
+        return List.copyOf(all);
+    }
+
+    private String single(String line) {
         Matcher fenceLine = FENCE.matcher(line);
         if (!fence.isEmpty()) {
             if (fenceLine.matches() && fenceLine.group(2).isEmpty() && closes(fenceLine.group(1))) {

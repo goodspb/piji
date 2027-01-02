@@ -84,6 +84,20 @@ class EventPrinterTest {
     }
 
     @Test
+    void aStreamedTableIsDrawnOnceItEndsAlsoAtTheEndOfTheMessage() {
+        printer.accept(new AgentEvent.AgentStart());
+        printer.accept(new AgentEvent.MessageStart(new LlmMessage(PARTIAL)));
+        text("See:\n\n| a ", "| b |\n|---|", "---|\n| 1 | 2 |\n");
+        assertThat(lines).containsExactly("See:", "");
+        text("\nThen:\n| c |\n|---|\n| 3 |");
+        end(StopReason.STOP, null);
+
+        assertThat(lines).containsExactly("See:", "",
+                "┌───┬───┐", "│ a │ b │", "├───┼───┤", "│ 1 │ 2 │", "└───┴───┘", "",
+                "Then:", "┌───┐", "│ c │", "├───┤", "│ 3 │", "└───┘");
+    }
+
+    @Test
     void hiddenThinkingIsOneLineAndShowingItAgainReprintsTheLastOne() {
         printer.toggleThinking();
         thinking("secret\nplan");

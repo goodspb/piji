@@ -9,7 +9,7 @@ class MarkdownLinesTest {
 
     private static List<String> render(Theme theme, String... lines) {
         var markdown = new MarkdownLines(theme, () -> 20);
-        return List.of(lines).stream().map(markdown::render).toList();
+        return markdown.document(String.join("\n", lines));
     }
 
     @Test
@@ -49,6 +49,32 @@ class MarkdownLinesTest {
         assertThat(render(Theme.ANSI, "## a **b** `c` d")).containsExactly("\u001b[38;5;172m\u001b[1ma "
                 + "\u001b[1mb\u001b[22m\u001b[1m "
                 + "\u001b[38;5;140mc\u001b[39m\u001b[38;5;172m d\u001b[22m\u001b[39m");
+    }
+
+    @Test
+    void aTableIsHeldBackUntilItEndsAndThenDrawnInABox() {
+        var markdown = new MarkdownLines(Theme.PLAIN, () -> 80);
+
+        assertThat(markdown.render("| Name | What |")).isEmpty();
+        assertThat(markdown.render("|:-----|-----:|")).isEmpty();
+        assertThat(markdown.render("| `a` | **one** |")).isEmpty();
+        assertThat(markdown.render("| long name |")).isEmpty();
+        assertThat(markdown.render("")).containsExactly(
+                "┌───────────┬──────┐",
+                "│ Name      │ What │",
+                "├───────────┼──────┤",
+                "│ a         │ one  │",
+                "├───────────┼──────┤",
+                "│ long name │      │",
+                "└───────────┴──────┘",
+                "");
+        assertThat(markdown.flush()).isEmpty();
+    }
+
+    @Test
+    void linesWithPipesThatAreNotTablesStayAsTyped() {
+        assertThat(render(Theme.PLAIN, "a | b", "c | d", "|---|", "```", "| a |", "|---|", "```", "x || y"))
+                .containsExactly("a | b", "c | d", "|---|", "```", "  | a |", "  |---|", "```", "x || y");
     }
 
     @Test

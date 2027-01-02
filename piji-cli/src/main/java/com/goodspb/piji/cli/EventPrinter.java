@@ -35,8 +35,8 @@ import tools.jackson.databind.node.JsonNodeFactory;
  * as {@link ToolBlock}s, compactions as Pi's compaction summary component, and shell commands typed with
  * {@code !} as {@link BashBlock}s. Blocks of different kinds, and tool calls, are separated by a blank line.
  *
- * <p>Text is printed a whole line at a time, so the same output can go above an active prompt. Nothing printed
- * is redrawn: {@link #toggleTools()} and {@link #toggleThinking()} change how later output looks and reprint
+ * <p>Text is printed a whole line at a time, and a table once it is complete, so the same output can go above an
+ * active prompt. Nothing printed is redrawn: {@link #toggleTools()} and {@link #toggleThinking()} change how later output looks and reprint
  * the most recent block that was collapsed or hidden. Events come from the agent thread and toggles from the
  * reader thread, so state changes under a lock and lines are printed after it is released.
  */
@@ -295,8 +295,7 @@ final class EventPrinter {
 
     private void skillLines(SkillInvocation skill) {
         out(theme.accent(theme.bold("[skill]")));
-        markdown.reset();
-        ("**" + skill.name() + "**\n\n" + skill.content()).lines().forEach(line -> out(markdown.render(line)));
+        markdown.document("**" + skill.name() + "**\n\n" + skill.content()).forEach(this::out);
     }
 
     private void replayMessage(AgentMessage message) {
@@ -383,8 +382,7 @@ final class EventPrinter {
     }
 
     private void summaryLines(String summary, String size) {
-        markdown.reset();
-        ("**Compacted from " + size + " tokens**\n\n" + summary).lines().forEach(line -> out(markdown.render(line)));
+        markdown.document("**Compacted from " + size + " tokens**\n\n" + summary).forEach(this::out);
     }
 
     private void replayAssistant(AssistantMessage message) {
@@ -490,6 +488,7 @@ final class EventPrinter {
 
     private void textLine(String line) {
         if (line.isBlank()) {
+            markdown.flush().forEach(this::out);
             // Leading blank lines are dropped and inner ones wait for more text, as Pi trims the text.
             blankLines += last == Block.TEXT ? 1 : 0;
             return;
@@ -498,11 +497,12 @@ final class EventPrinter {
         for (; blankLines > 0; blankLines--) {
             out("");
         }
-        out(markdown.render(line));
+        markdown.render(line).forEach(this::out);
     }
 
     private void flushText() {
         flushPending(this::textLine);
+        markdown.flush().forEach(this::out);
         blankLines = 0;
     }
 
