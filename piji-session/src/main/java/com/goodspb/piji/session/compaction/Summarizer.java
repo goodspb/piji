@@ -71,7 +71,25 @@ public record Summarizer(PijiAi ai, Model model, StreamOptions options, Compacti
     public record Summary(String text, Usage usage, @Nullable JsonNode details) {}
 
     /**
-     * Summarizes what a plan removes from the context.
+     * Summarizes what a compaction removes from a session's context.
+     *
+     * @param preparation the prepared compaction
+     * @param instructions what the summary should focus on, if anything
+     * @return the summary with what its compaction entry records
+     * @throws CompactionException if a request fails, is cancelled, hits the output limit or calls a tool
+     */
+    public CompactionResult summarize(CompactionPreparation preparation, @Nullable String instructions) {
+        Summary summary = summarize(preparation.messagesToSummarize(),
+                preparation.splitTurn() ? preparation.turnPrefixMessages() : List.of(),
+                preparation.previousSummary(), preparation.previousDetails(), instructions);
+        return new CompactionResult(summary.text(), preparation.firstKeptEntryId(), preparation.tokensBefore(),
+                summary.usage(), summary.details());
+    }
+
+    /**
+     * Summarizes what a plan removes from the context. A plan does not know the details of an earlier compaction;
+     * an application that keeps them passes them to
+     * {@link #summarize(List, List, String, JsonNode, String) the other overload}.
      *
      * @param plan the planned compaction
      * @param instructions what the summary should focus on, if anything
@@ -79,7 +97,7 @@ public record Summarizer(PijiAi ai, Model model, StreamOptions options, Compacti
      * @throws CompactionException if a request fails, is cancelled, hits the output limit or calls a tool
      */
     public Summary summarize(CompactionPlan plan, @Nullable String instructions) {
-        return summarize(plan.messagesToSummarize(), plan.turnPrefixMessages(), plan.previousSummary(),
+        return summarize(plan.messagesToSummarize(), plan.turnPrefixMessages(), plan.previousSummary(), null,
                 instructions);
     }
 
@@ -89,12 +107,13 @@ public record Summarizer(PijiAi ai, Model model, StreamOptions options, Compacti
      * @param messages the messages folded into the summary
      * @param turnPrefix for a split turn, the messages of the turn before the cut; otherwise empty
      * @param previousSummary the summary to update, if any
+     * @param previousDetails the details recorded with that summary, if any
      * @param instructions what the summary should focus on, if anything
      * @return the summary
      * @throws CompactionException if a request fails, is cancelled, hits the output limit or calls a tool
      */
     public Summary summarize(List<AgentMessage> messages, List<AgentMessage> turnPrefix,
-            @Nullable String previousSummary, @Nullable String instructions) {
+            @Nullable String previousSummary, @Nullable JsonNode previousDetails, @Nullable String instructions) {
         String focus = instructions == null || instructions.isBlank() ? "" : "\n\nAdditional focus: " + instructions;
         String text = previousSummary == null ? "No prior history." : previousSummary;
         Usage usage = Usage.EMPTY;
@@ -109,7 +128,7 @@ public record Summarizer(PijiAi ai, Model model, StreamOptions options, Compacti
             usage = usage.plus(prefix.usage());
         }
         CompactionDetails.Collected collected =
-                details.collect(Stream.concat(messages.stream(), turnPrefix.stream()).toList());
+                details.collect(Stream.concat(messages.stream(), turnPrefix.stream()).toList(), previousDetails);
         return new Summary(text + collected.text(), usage, collected.data());
     }
 

@@ -4,6 +4,7 @@ import com.goodspb.piji.agent.AgentTool;
 import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.coding.resources.Skill;
 import com.goodspb.piji.coding.resources.Skills;
+import com.goodspb.piji.session.PromptSections;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -51,7 +52,7 @@ public record SystemPrompt(
     public static final String PREAMBLE = "You are a coding assistant running inside piji, a coding agent harness."
             + " Help users inspect files, run commands, and modify code.";
 
-    private static final String PREAMBLE_SECTION = "preamble";
+    private static final String PREAMBLE_SECTION = PromptSections.PREAMBLE;
 
     /**
      * Copies the lists into unmodifiable lists.
@@ -192,8 +193,7 @@ public record SystemPrompt(
     }
 
     /**
-     * Compares the sections the model has with the wanted ones; a port of Pi's
-     * {@code diffSystemPromptSections}.
+     * Compares the sections the model has with the wanted ones, as {@link PromptSections#diff}.
      *
      * @param previous the sections replayed from the transcript
      * @param current the wanted sections
@@ -202,18 +202,7 @@ public record SystemPrompt(
      */
     public static SequencedMap<String, @Nullable String> diff(
             Map<String, ? extends @Nullable String> previous, SequencedMap<String, String> current) {
-        var patch = new LinkedHashMap<String, @Nullable String>();
-        current.forEach((name, text) -> {
-            if (!text.equals(previous.get(name))) {
-                patch.put(name, text);
-            }
-        });
-        for (String name : previous.keySet()) {
-            if (!current.containsKey(name)) {
-                patch.put(name, null);
-            }
-        }
-        return Collections.unmodifiableSequencedMap(patch);
+        return PromptSections.diff(previous, current);
     }
 
     private String toolList() {

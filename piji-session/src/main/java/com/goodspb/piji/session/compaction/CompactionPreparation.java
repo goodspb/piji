@@ -1,4 +1,4 @@
-package com.goodspb.piji.coding.compaction;
+package com.goodspb.piji.session.compaction;
 
 import com.goodspb.piji.agent.AgentMessage;
 import com.goodspb.piji.agent.LlmMessage;
@@ -7,12 +7,11 @@ import com.goodspb.piji.session.ContextMessage;
 import com.goodspb.piji.session.SessionContexts;
 import com.goodspb.piji.session.SessionEntry;
 import com.goodspb.piji.session.SessionEntry.CompactionEntry;
-import com.goodspb.piji.session.compaction.CompactionPlan;
-import com.goodspb.piji.session.compaction.ContextTokens;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.jspecify.annotations.Nullable;
+import tools.jackson.databind.JsonNode;
 
 /**
  * What a compaction of a session's branch will summarize and keep, Pi's {@code prepareCompaction}: a
@@ -24,7 +23,7 @@ import org.jspecify.annotations.Nullable;
  * @param splitTurn whether the cut falls inside a turn
  * @param tokensBefore the context size before compaction
  * @param previousSummary the summary of the previous compaction, which the new one updates, if any
- * @param fileOperations the files read and modified by the summarized messages and earlier compactions
+ * @param previousDetails the details the previous compaction recorded, if any
  */
 public record CompactionPreparation(
         String firstKeptEntryId,
@@ -33,7 +32,7 @@ public record CompactionPreparation(
         boolean splitTurn,
         long tokensBefore,
         @Nullable String previousSummary,
-        FileOperations fileOperations) {
+        @Nullable JsonNode previousDetails) {
 
     /**
      * Copies the lists.
@@ -44,7 +43,7 @@ public record CompactionPreparation(
      * @param splitTurn whether the cut falls inside a turn
      * @param tokensBefore the context size before compaction
      * @param previousSummary the previous compaction's summary, if any
-     * @param fileOperations the files read and modified
+     * @param previousDetails the previous compaction's details, if any
      */
     public CompactionPreparation {
         messagesToSummarize = List.copyOf(messagesToSummarize);
@@ -99,11 +98,8 @@ public record CompactionPreparation(
         }
         // The newest compaction comes first in the context entries.
         var previous = entries.getFirst() instanceof CompactionEntry compaction ? compaction.details() : null;
-        var compacted = new ArrayList<>(toSummarize);
-        compacted.addAll(turnPrefix);
         return new CompactionPreparation(entries.get(firstKept).id(), toSummarize, turnPrefix,
-                !turnPrefix.isEmpty(), plan.tokensBefore(), plan.previousSummary(),
-                FileOperations.of(compacted, previous));
+                !turnPrefix.isEmpty(), plan.tokensBefore(), plan.previousSummary(), previous);
     }
 
     /** The index of the last message that starts a turn, or the size of the list when none does. */

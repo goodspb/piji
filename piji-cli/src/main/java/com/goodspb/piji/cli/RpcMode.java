@@ -8,10 +8,10 @@ import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.coding.AgentSession;
 import com.goodspb.piji.coding.BashResult;
-import com.goodspb.piji.coding.compaction.Compactor;
 import com.goodspb.piji.coding.session.AgentEventJson;
 import com.goodspb.piji.coding.session.CodingMessageJson;
 import com.goodspb.piji.coding.session.SessionManager;
+import com.goodspb.piji.session.compaction.CompactionResult;
 import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -295,7 +295,7 @@ final class RpcMode {
         AgentSession current = session;
         var future = CompletableFuture.runAsync(() -> {
             try {
-                Compactor.Result result = current.compact(instructions.isEmpty() ? null : instructions);
+                CompactionResult result = current.compact(instructions.isEmpty() ? null : instructions);
                 write(success(id, "compact").set("data", AgentEventJson.compactionResult(result)));
             } catch (RuntimeException e) {
                 write(error(id, "compact", e.getMessage() == null ? e.toString() : e.getMessage()));

@@ -68,7 +68,7 @@ class SummarizerTest {
         reply("prefix");
 
         custom.summarize(plan(), "  ");
-        custom.summarize(List.of(EARLIER), List.of(START), "old", "refunds");
+        custom.summarize(List.of(EARLIER), List.of(START), "old", null, "refunds");
 
         assertThat(requests.getFirst().messages().getFirst()).isInstanceOfSatisfying(SystemMessage.class,
                 system -> assertThat(system.content()).isEqualTo("You summarize chats."));
@@ -85,10 +85,11 @@ class SummarizerTest {
         reply("history");
         reply("prefix");
 
-        var summary = summarizer.withDetails(messages -> {
+        var summary = summarizer.withDetails((messages, previous) -> {
+            assertThat(previous).isEqualTo(JsonNodeFactory.instance.stringNode("before"));
             seen.addAll(messages);
             return new CompactionDetails.Collected("\n\n<orders>42</orders>", data);
-        }).summarize(List.of(EARLIER), List.of(START), null, null);
+        }).summarize(List.of(EARLIER), List.of(START), null, JsonNodeFactory.instance.stringNode("before"), null);
 
         assertThat(seen).containsExactly(EARLIER, START);
         assertThat(summary.text()).startsWith("history\n\n---\n\n").endsWith("prefix\n\n<orders>42</orders>");

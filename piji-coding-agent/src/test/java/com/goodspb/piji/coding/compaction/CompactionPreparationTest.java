@@ -10,7 +10,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.goodspb.piji.agent.AgentMessage;
 import com.goodspb.piji.ai.SystemMessage;
 import com.goodspb.piji.coding.session.SessionManager;
+import com.goodspb.piji.session.compaction.CompactionPreparation;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -22,6 +24,12 @@ class CompactionPreparationTest {
 
     private CompactionPreparation prepare(SessionManager session, int keepRecentTokens) {
         return CompactionPreparation.prepare(session.branchPath(), keepRecentTokens).orElseThrow();
+    }
+
+    private static FileOperations files(CompactionPreparation preparation) {
+        var messages = new ArrayList<>(preparation.messagesToSummarize());
+        messages.addAll(preparation.turnPrefixMessages());
+        return FileOperations.of(messages, preparation.previousDetails());
     }
 
     @Test
@@ -65,7 +73,7 @@ class CompactionPreparationTest {
         assertThat(preparation.splitTurn()).isTrue();
         assertThat(preparation.turnPrefixMessages()).containsExactly(u1, calls, read);
         assertThat(preparation.messagesToSummarize()).hasSize(2).first().isEqualTo(u0);
-        assertThat(preparation.fileOperations().readFiles()).containsExactly("a.txt");
+        assertThat(files(preparation).readFiles()).containsExactly("a.txt");
     }
 
     @Test
@@ -132,7 +140,7 @@ class CompactionPreparationTest {
         assertThat(preparation.firstKeptEntryId()).isEqualTo(newest);
         // Only what the first compaction kept is summarized again; its summary is the previous summary.
         assertThat(preparation.messagesToSummarize()).hasSize(2).last().isEqualTo(keptReply);
-        assertThat(preparation.fileOperations().readFiles()).containsExactly("old.txt");
+        assertThat(files(preparation).readFiles()).containsExactly("old.txt");
     }
 
     @Test

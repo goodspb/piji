@@ -9,9 +9,9 @@ import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.ToolCall;
 import com.goodspb.piji.ai.ToolResultMessage;
 import com.goodspb.piji.ai.Usage;
-import com.goodspb.piji.coding.CompactionEvent;
-import com.goodspb.piji.coding.compaction.Compactor;
+import com.goodspb.piji.session.CompactionEvent;
 import com.goodspb.piji.session.MessageJson;
+import com.goodspb.piji.session.compaction.CompactionResult;
 import java.util.List;
 import java.util.Locale;
 import tools.jackson.databind.node.ArrayNode;
@@ -97,11 +97,13 @@ public final class AgentEventJson {
      * @param result the compaction result
      * @return the JSON object
      */
-    public static ObjectNode compactionResult(Compactor.Result result) {
+    public static ObjectNode compactionResult(CompactionResult result) {
         var node = NODES.objectNode().put("summary", result.summary())
                 .put("firstKeptEntryId", result.firstKeptEntryId()).put("tokensBefore", result.tokensBefore());
         node.set("usage", usage(result.usage()));
-        node.set("details", result.details());
+        if (result.details() != null) {
+            node.set("details", result.details());
+        }
         return node;
     }
 

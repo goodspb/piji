@@ -1,28 +1,20 @@
 package com.goodspb.piji.coding;
 
 import com.goodspb.piji.agent.Agent;
-import com.goodspb.piji.agent.AgentContext;
 import com.goodspb.piji.agent.AgentEvent;
-import com.goodspb.piji.agent.AgentMessage;
 import com.goodspb.piji.agent.AgentOptions;
 import com.goodspb.piji.agent.AgentState;
-import com.goodspb.piji.agent.AgentTool;
 import com.goodspb.piji.agent.LlmMessage;
-import com.goodspb.piji.agent.PrepareNextTurn;
 import com.goodspb.piji.agent.QueuedMessages;
 import com.goodspb.piji.agent.Subscription;
-import com.goodspb.piji.ai.AssistantMessage;
 import com.goodspb.piji.ai.CancellationToken;
 import com.goodspb.piji.ai.ImageContent;
 import com.goodspb.piji.ai.Model;
-import com.goodspb.piji.ai.StopReason;
-import com.goodspb.piji.ai.SystemMessage;
 import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.ai.ThinkingLevel;
-import com.goodspb.piji.ai.Transcripts;
 import com.goodspb.piji.ai.UserContent;
 import com.goodspb.piji.ai.UserMessage;
-import com.goodspb.piji.coding.compaction.Compactor;
+import com.goodspb.piji.coding.compaction.FileOperations;
 import com.goodspb.piji.coding.extension.ExtensionCommand;
 import com.goodspb.piji.coding.internal.BashExecutor;
 import com.goodspb.piji.coding.internal.Extensions;
@@ -32,31 +24,29 @@ import com.goodspb.piji.coding.resources.Skill;
 import com.goodspb.piji.coding.resources.SkillInvocation;
 import com.goodspb.piji.coding.session.SessionManager;
 import com.goodspb.piji.coding.tools.BashTool;
-import com.goodspb.piji.session.SessionContext;
-import com.goodspb.piji.session.SessionContext.ModelRef;
+import com.goodspb.piji.session.CompactionEvent;
+import com.goodspb.piji.session.SessionAgent;
+import com.goodspb.piji.session.SessionAgentOptions;
 import com.goodspb.piji.session.SessionEntry;
-import com.goodspb.piji.session.SessionMessage;
 import com.goodspb.piji.session.compaction.CompactionException;
+import com.goodspb.piji.session.compaction.CompactionPrompts;
+import com.goodspb.piji.session.compaction.CompactionResult;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.SequencedMap;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 
 /**
- * A coding agent session: an {@link Agent} with the coding tools and the structured system prompt, recorded in
+ * A coding agent session: a {@link SessionAgent} with the coding tools and the structured system prompt, recorded in
  * a {@link SessionManager}.
  *
  * <p>A new transcript starts with one system message holding every prompt section and the tool declarations.
@@ -65,7 +55,8 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>Every message the agent finishes is appended to the session manager, and so are model and thinking level
  * changes, as Pi does. A session manager that already holds messages is continued from its current branch;
- * the next prompt then patches whatever prompt sections differ from the recorded ones.
+ * the next prompt then patches whatever prompt sections differ from the recorded ones. Starting a new session in the
+ * manager, or forking it, does not affect an agent session created before; create another one for it.
  *
  * <p>The context is compacted as Pi does: before a prompt and between turns when it has grown past the model's
  * window minus {@code reserveTokens}, after a run whose response overflowed it (retrying the turn once), and on
@@ -73,37 +64,23 @@ import org.jspecify.annotations.Nullable;
  */
 public final class AgentSession {
 
-    private static final String BUSY = "Agent is already processing a prompt. Use steer() or followUp() to queue "
-            + "messages, or wait for completion.";
-
-    private final Agent agent;
-    private final SystemPrompt prompt;
+    private final SessionAgent core;
+    private final List<Skill> skills;
     private final SessionManager sessions;
-    private final SessionCompactor compactor;
     private final List<Prompt> prompts;
     private final Path cwd;
     private final Extensions extensions;
     private final Set<CancellationToken> bashRuns = ConcurrentHashMap.newKeySet();
-    /** Bash executions that ended during an operation, recorded when it ends. Guarded by {@code this}. */
-    private final List<CodingMessage.BashExecution> pendingBash = new ArrayList<>();
-    private @Nullable CompletableFuture<?> operation;
-    /** Whether an operation runs; cleared together with flushing {@link #pendingBash}. Guarded by {@code this}. */
-    private boolean operationActive;
-    private boolean abortRequested;
-    private volatile @Nullable AssistantMessage lastAssistant;
+    /** The run started last, for commands that start one. */
+    private volatile @Nullable CompletableFuture<Void> lastRun;
 
-    private AgentSession(AgentOptions agentOptions, SystemPrompt prompt, SessionOptions options,
-            Extensions extensions) {
-        PrepareNextTurn next = agentOptions.prepareNextTurn();
-        AgentOptions withCompaction = agentOptions.toBuilder().prepareNextTurn(turn -> prepareNextTurn(turn, next))
-                .build();
-        this.agent = new Agent(withCompaction);
-        this.prompt = prompt;
+    private AgentSession(SessionAgent core, SessionOptions options, Extensions extensions) {
+        this.core = core;
+        this.skills = options.skills();
         this.sessions = options.sessionManager();
         this.prompts = options.prompts();
-        this.cwd = agentOptions.cwd();
+        this.cwd = options.agent().cwd();
         this.extensions = extensions;
-        this.compactor = new SessionCompactor(agent, withCompaction, sessions, options.compaction());
     }
 
     /**
@@ -126,41 +103,14 @@ public final class AgentSession {
                 .withAppendSystemPrompt(options.appendSystemPrompt())
                 .withContextFiles(options.contextFiles())
                 .withSkills(options.skills());
-        var session = new AgentSession(agentOptions, prompt, options, extensions);
-        Agent agent = session.agent;
-        SessionManager sessions = options.sessionManager();
-        SessionContext restored = sessions.buildContext();
-        Model model = agentOptions.model();
-        // As Pi's createAgentSession, a level the model cannot use is clamped, so off without reasoning.
-        ThinkingLevel thinking = model.clampThinking(agentOptions.thinking());
-        if (thinking != agentOptions.thinking()) {
-            agent.setThinkingLevel(thinking);
-        }
-        if (restored.messages().isEmpty()) {
-            var definitions = agentOptions.tools().stream().map(AgentTool::definition).toList();
-            // A fixed timestamp, as in Agent, so the same options always give the same transcript.
-            var head = AgentMessage.of(new SystemMessage("", prompt.withModel(model).sections(), definitions,
-                    List.of(), Instant.EPOCH));
-            agent.replaceMessages(List.of(head));
-            // Recorded first so a resumed session can restore them, as Pi's createAgentSession does.
-            sessions.appendModelChange(model.provider(), model.id());
-            sessions.appendThinkingLevelChange(thinking);
-            sessions.appendMessage(head);
-        } else {
-            agent.replaceMessages(restored.messages());
-            if (!new ModelRef(model.provider(), model.id()).equals(restored.model())) {
-                sessions.appendModelChange(model.provider(), model.id());
-            }
-            boolean thinkingRecorded = sessions.branchPath().stream()
-                    .anyMatch(SessionEntry.ThinkingLevelChangeEntry.class::isInstance);
-            if (!thinkingRecorded || restored.thinkingLevel() != thinking) {
-                sessions.appendThinkingLevelChange(thinking);
-            }
-        }
-        agent.subscribe(session::persist);
+        // Other kinds of messages stay out of the session file; bash executions are added with addMessage.
+        var core = SessionAgent.create(new SessionAgentOptions(agentOptions, options.sessionManager().session(),
+                model -> prompt.withModel(model).sections(), options.compaction(), CompactionPrompts.DEFAULT,
+                FileOperations::collect, message -> false));
+        var session = new AgentSession(core, options, extensions);
         extensions.bind(new SessionExtensionContext(session, agentOptions.cwd(), options.extensionErrors(),
                 options.notifications()));
-        agent.subscribe(extensions::onEvent);
+        core.subscribe(extensions::onEvent);
         return session;
     }
 
@@ -198,22 +148,11 @@ public final class AgentSession {
         } catch (UncheckedIOException e) {
             return CompletableFuture.failedFuture(e);
         }
-        var content = new ArrayList<UserContent>();
-        content.add(new TextContent(expanded));
-        content.addAll(images);
-        var user = AgentMessage.of(new UserMessage(content, Instant.now()));
-        return start(() -> {
-            compactor.onPrompt();
-            // As Pi's _prepareRun: an aborted or failed last response is checked too.
-            lastAssistantMessage().ifPresent(message -> compactor.check(message, false));
-            // Results held while the run was starting go before its messages, as they would have while idle.
-            flushPendingBash();
-            var batch = new ArrayList<AgentMessage>();
-            promptUpdate().ifPresent(batch::add);
-            batch.add(user);
-            runToCompletion(() -> agent.prompt(batch));
-            return null;
-        });
+        CompletableFuture<Void> run = core.prompt(expanded, images);
+        if (!run.isCompletedExceptionally()) {
+            lastRun = run;
+        }
+        return run;
     }
 
     /**
@@ -224,10 +163,8 @@ public final class AgentSession {
      * @return the summary written
      * @throws CompactionException if there is nothing to compact, or the summary failed or was cancelled
      */
-    public Compactor.Result compact(@Nullable String customInstructions) {
-        abort();
-        waitForIdle();
-        return join(start(() -> compactor.compact(customInstructions)));
+    public CompactionResult compact(@Nullable String customInstructions) {
+        return core.compact(customInstructions);
     }
 
     /**
@@ -236,7 +173,7 @@ public final class AgentSession {
      * @return {@code true} while a summary is being written
      */
     public boolean isCompacting() {
-        return compactor.isCompacting();
+        return core.isCompacting();
     }
 
     /**
@@ -246,7 +183,7 @@ public final class AgentSession {
      * @return closes the subscription
      */
     public Subscription subscribeCompaction(Consumer<CompactionEvent> listener) {
-        return compactor.subscribe(listener);
+        return core.subscribeCompaction(listener);
     }
 
     /**
@@ -259,7 +196,7 @@ public final class AgentSession {
      */
     public void steer(String text) {
         rejectExtensionCommand(text);
-        agent.steer(expand(text));
+        core.steer(expand(text));
     }
 
     /**
@@ -272,7 +209,7 @@ public final class AgentSession {
      */
     public void followUp(String text) {
         rejectExtensionCommand(text);
-        agent.followUp(expand(text));
+        core.followUp(expand(text));
     }
 
     /**
@@ -300,17 +237,13 @@ public final class AgentSession {
 
     /** Runs an extension command; the result follows the operation it started, if any. */
     private CompletableFuture<Void> runCommand(String name, String args) {
-        CompletableFuture<?> before = currentOperation();
+        CompletableFuture<Void> before = lastRun;
         runExtensionCommand(name, args);
-        CompletableFuture<?> after = currentOperation();
+        CompletableFuture<Void> after = lastRun;
         if (after == null || after == before) {
             return CompletableFuture.completedFuture(null);
         }
         return after.handle((ignored, error) -> null);
-    }
-
-    private synchronized @Nullable CompletableFuture<?> currentOperation() {
-        return operation;
     }
 
     private void rejectExtensionCommand(String text) {
@@ -330,7 +263,7 @@ public final class AgentSession {
     }
 
     private String expand(String text) {
-        return Prompts.expand(SkillInvocation.expand(text, prompt.skills()), prompts);
+        return Prompts.expand(SkillInvocation.expand(text, skills), prompts);
     }
 
     /**
@@ -339,28 +272,17 @@ public final class AgentSession {
      * @return the skills
      */
     public List<Skill> skills() {
-        return prompt.skills();
+        return skills;
     }
 
     /** Aborts the current run and compaction, if any; a run aborted this way is not continued. */
     public void abort() {
-        synchronized (this) {
-            abortRequested = true;
-        }
-        agent.abort();
-        compactor.abort();
+        core.abort();
     }
 
     /** Blocks until no run or compaction is active. */
     public void waitForIdle() {
-        CompletableFuture<?> current;
-        synchronized (this) {
-            current = operation;
-        }
-        if (current != null) {
-            current.handle((ignored, error) -> null).join();
-        }
-        agent.waitForIdle();
+        core.waitForIdle();
     }
 
     /**
@@ -371,7 +293,7 @@ public final class AgentSession {
      * @return closes the subscription
      */
     public Subscription subscribe(Consumer<AgentEvent> listener) {
-        return agent.subscribe(listener);
+        return core.subscribe(listener);
     }
 
     /**
@@ -380,13 +302,7 @@ public final class AgentSession {
      * @param model the model
      */
     public void setModel(Model model) {
-        Model previous = agent.state().model();
-        agent.setModel(model);
-        if (!previous.provider().equals(model.provider()) || !previous.id().equals(model.id())) {
-            sessions.appendModelChange(model.provider(), model.id());
-        }
-        // The current level may not suit the new model.
-        setThinkingLevel(agent.state().thinking());
+        core.setModel(model);
     }
 
     /**
@@ -397,13 +313,7 @@ public final class AgentSession {
      * @return the level set
      */
     public ThinkingLevel setThinkingLevel(ThinkingLevel thinking) {
-        ThinkingLevel previous = agent.state().thinking();
-        ThinkingLevel effective = agent.state().model().clampThinking(thinking);
-        agent.setThinkingLevel(effective);
-        if (previous != effective) {
-            sessions.appendThinkingLevelChange(effective);
-        }
-        return effective;
+        return core.setThinkingLevel(thinking);
     }
 
     /**
@@ -412,7 +322,7 @@ public final class AgentSession {
      * @return the levels, lowest first; only {@code off} without reasoning
      */
     public List<ThinkingLevel> thinkingLevels() {
-        return agent.state().model().thinkingLevels();
+        return core.thinkingLevels();
     }
 
     /**
@@ -421,13 +331,7 @@ public final class AgentSession {
      * @return the new level, or empty if the model does not support thinking
      */
     public Optional<ThinkingLevel> cycleThinkingLevel() {
-        Model model = agent.state().model();
-        if (!model.reasoning()) {
-            return Optional.empty();
-        }
-        List<ThinkingLevel> levels = model.thinkingLevels();
-        int next = (levels.indexOf(agent.state().thinking()) + 1) % levels.size();
-        return Optional.of(setThinkingLevel(levels.get(next)));
+        return core.cycleThinkingLevel();
     }
 
     /**
@@ -437,7 +341,7 @@ public final class AgentSession {
      * @return the dropped messages
      */
     public QueuedMessages clearQueue() {
-        return agent.clearQueues();
+        return core.clearQueue();
     }
 
     /**
@@ -487,7 +391,7 @@ public final class AgentSession {
      * @throws IllegalArgumentException if there is no such entry
      */
     public TreeNavigation navigateTree(String entryId) {
-        if (agent.state().isStreaming()) {
+        if (core.state().isStreaming()) {
             throw new IllegalStateException(
                     "Wait for the current response to finish before navigating the session tree.");
         }
@@ -505,12 +409,7 @@ public final class AgentSession {
         if (target.id().equals(sessions.leafId()) && target.id().equals(newLeafId)) {
             return new TreeNavigation(false, null);
         }
-        if (newLeafId == null) {
-            sessions.resetLeaf();
-        } else {
-            sessions.branch(newLeafId);
-        }
-        agent.replaceMessages(sessions.buildContext().messages());
+        core.branch(newLeafId);
         return new TreeNavigation(true, editorText);
     }
 
@@ -521,19 +420,7 @@ public final class AgentSession {
      * @return the trimmed text, if there is a reply with text
      */
     public Optional<String> lastAssistantText() {
-        List<AgentMessage> messages = agent.state().messages();
-        for (AgentMessage message : messages.reversed()) {
-            if (!(message instanceof LlmMessage(AssistantMessage assistant))) {
-                continue;
-            }
-            String text = assistant.content().stream().filter(TextContent.class::isInstance)
-                    .map(c -> ((TextContent) c).text()).collect(Collectors.joining());
-            if (assistant.stopReason() != StopReason.STOP && text.isBlank()) {
-                continue;
-            }
-            return text.isBlank() ? Optional.empty() : Optional.of(text.strip());
-        }
-        return Optional.empty();
+        return core.lastAssistantText();
     }
 
     /**
@@ -542,7 +429,7 @@ public final class AgentSession {
      * @return the agent's current state
      */
     public AgentState state() {
-        return agent.state();
+        return core.state();
     }
 
     /**
@@ -551,7 +438,7 @@ public final class AgentSession {
      * @return the rendered prompt replayed from the transcript
      */
     public String systemPrompt() {
-        return agent.state().systemPrompt();
+        return core.systemPrompt();
     }
 
     /**
@@ -569,26 +456,7 @@ public final class AgentSession {
      * @return the agent
      */
     public Agent agent() {
-        return agent;
-    }
-
-    /**
-     * Records each finished message, as Pi's {@code message_end} handling: model messages as message entries,
-     * custom messages as custom message entries. Summaries have their own entries, written where they are made.
-     */
-    private void persist(AgentEvent event) {
-        compactor.onEvent(event);
-        if (event instanceof AgentEvent.MessageEnd(LlmMessage(AssistantMessage assistant))) {
-            lastAssistant = assistant;
-        }
-        if (event instanceof AgentEvent.MessageEnd(AgentMessage message)) {
-            switch (message) {
-                case LlmMessage llm -> sessions.appendMessage(llm);
-                case SessionMessage.CustomMessage custom -> sessions.appendCustomMessageEntry(
-                        custom.customType(), custom.content(), custom.display(), custom.details());
-                default -> { }
-            }
-        }
+        return core.agent();
     }
 
     /**
@@ -632,7 +500,7 @@ public final class AgentSession {
         bashRuns.add(cancel);
         try {
             BashResult result = BashExecutor.run(BashTool.DEFAULT_SHELL, command, cwd, cancel, onOutput);
-            recordBash(new CodingMessage.BashExecution(command, result.output(), result.exitCode(),
+            core.addMessage(new CodingMessage.BashExecution(command, result.output(), result.exitCode(),
                     result.cancelled(), result.truncated(), result.fullOutputPath(), result.fullOutputError(),
                     excludeFromContext, Instant.now()));
             return result;
@@ -655,133 +523,8 @@ public final class AgentSession {
         return !bashRuns.isEmpty();
     }
 
-    private synchronized void recordBash(CodingMessage.BashExecution message) {
-        if (operationActive || agent.state().isStreaming()) {
-            pendingBash.add(message);
-        } else {
-            appendBash(message);
-        }
-    }
-
-    private synchronized void flushPendingBash() {
-        pendingBash.forEach(this::appendBash);
-        pendingBash.clear();
-    }
-
-    private synchronized void endOperation() {
-        flushPendingBash();
-        operationActive = false;
-    }
-
-    /** Writes the message to the session and rebuilds the agent's context from it, as Pi does. */
-    private void appendBash(CodingMessage.BashExecution message) {
-        sessions.appendMessage(message);
-        agent.replaceMessages(sessions.buildContext().messages());
-    }
-
-    /** Runs an operation on a thread of its own; one at a time, as the agent runs one prompt at a time. */
-    private synchronized <T> CompletableFuture<T> start(Supplier<T> body) {
-        if (operation != null && !operation.isDone() || agent.state().isStreaming()) {
-            return CompletableFuture.failedFuture(new IllegalStateException(BUSY));
-        }
-        abortRequested = false;
-        var future = new CompletableFuture<T>();
-        operation = future;
-        operationActive = true;
-        Thread.ofVirtual().name("piji-session").start(() -> {
-            T result;
-            try {
-                result = body.get();
-            } catch (RuntimeException | Error e) {
-                endOperation();
-                future.completeExceptionally(e);
-                return;
-            }
-            endOperation();
-            future.complete(result);
-        });
-        return future;
-    }
-
-    /**
-     * Runs the agent, then continues it while Pi's post-run handling asks to: after an overflow compaction that
-     * retries the turn, or for messages queued after the loop finished.
-     */
-    private void runToCompletion(Supplier<CompletableFuture<Void>> run) {
-        Supplier<CompletableFuture<Void>> next = run;
-        while (true) {
-            CompletableFuture<Void> future;
-            synchronized (this) {
-                if (abortRequested) {
-                    return;
-                }
-                lastAssistant = null;
-                future = next.get();
-            }
-            join(future);
-            AssistantMessage message = lastAssistant;
-            boolean again = message != null && compactor.check(message, true) || agent.hasQueuedMessages();
-            synchronized (this) {
-                if (!again || abortRequested) {
-                    return;
-                }
-            }
-            next = agent::continueRun;
-        }
-    }
-
-    /** Pi's {@code prepareNextTurn} wrapper: compact first, then let the caller's hook see the new context. */
-    private PrepareNextTurn.@Nullable Update prepareNextTurn(PrepareNextTurn.Turn turn, PrepareNextTurn next) {
-        List<AgentMessage> compacted = compactor.beforeNextTurn();
-        if (compacted == null) {
-            return next.prepare(turn);
-        }
-        var replaced = new PrepareNextTurn.Turn(turn.message(), turn.toolResults(),
-                new AgentContext(compacted, turn.context().tools()), turn.newMessages());
-        PrepareNextTurn.Update update = next.prepare(replaced);
-        if (update == null) {
-            return new PrepareNextTurn.Update(compacted, null, null, null);
-        }
-        return new PrepareNextTurn.Update(update.messages() != null ? update.messages() : compacted,
-                update.append(), update.model(), update.thinking());
-    }
-
-    private Optional<AssistantMessage> lastAssistantMessage() {
-        for (AgentMessage message : agent.state().messages().reversed()) {
-            if (message instanceof LlmMessage llm && llm.message() instanceof AssistantMessage assistant) {
-                return Optional.of(assistant);
-            }
-        }
-        return Optional.empty();
-    }
-
-    private static <T> T join(CompletableFuture<T> future) {
-        try {
-            return future.join();
-        } catch (CompletionException e) {
-            if (e.getCause() instanceof RuntimeException cause) {
-                throw cause;
-            }
-            throw e;
-        }
-    }
-
     private static String text(List<UserContent> content) {
         return content.stream().filter(TextContent.class::isInstance)
                 .map(c -> ((TextContent) c).text()).collect(Collectors.joining("\n"));
-    }
-
-    /** A system message with the sections that changed since the transcript's prompt, if any. */
-    private Optional<AgentMessage> promptUpdate() {
-        AgentState state = agent.state();
-        var current = Transcripts.currentSystemMessage(AgentMessage.llmMessages(state.messages()));
-        Map<String, ? extends @Nullable String> previous =
-                current.<Map<String, ? extends @Nullable String>>map(SystemMessage::sections).orElse(Map.of());
-        SequencedMap<String, String> wanted = prompt.withModel(state.model()).sections();
-        var patch = SystemPrompt.diff(previous, wanted);
-        if (patch.isEmpty()) {
-            return Optional.empty();
-        }
-        return Optional.of(AgentMessage.of(new SystemMessage("", patch, List.of(), List.of(), Instant.now())));
     }
 }

@@ -3,10 +3,6 @@ package com.goodspb.piji.cli;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.goodspb.piji.agent.AgentEvent;
-import com.goodspb.piji.ai.ToolResultMessage;
-import com.goodspb.piji.ai.ToolCall;
-import com.goodspb.piji.ai.TextContent;
-import com.goodspb.piji.ai.SystemMessage;
 import com.goodspb.piji.agent.AgentMessage;
 import com.goodspb.piji.agent.LlmMessage;
 import com.goodspb.piji.agent.ToolResult;
@@ -15,21 +11,25 @@ import com.goodspb.piji.ai.AssistantContent;
 import com.goodspb.piji.ai.AssistantEvent;
 import com.goodspb.piji.ai.AssistantMessage;
 import com.goodspb.piji.ai.StopReason;
+import com.goodspb.piji.ai.SystemMessage;
+import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.ai.ThinkingContent;
+import com.goodspb.piji.ai.ToolCall;
+import com.goodspb.piji.ai.ToolResultMessage;
 import com.goodspb.piji.ai.Usage;
 import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.coding.CodingMessage;
-import com.goodspb.piji.coding.CompactionEvent;
-import com.goodspb.piji.coding.CompactionEvent.Reason;
-import com.goodspb.piji.coding.compaction.Compactor;
+import com.goodspb.piji.session.CompactionEvent;
+import com.goodspb.piji.session.CompactionEvent.Reason;
 import com.goodspb.piji.session.SessionMessage;
-import tools.jackson.databind.node.JsonNodeFactory;
+import com.goodspb.piji.session.compaction.CompactionResult;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.JsonNodeFactory;
 
 class EventPrinterTest {
 
@@ -205,8 +205,8 @@ class EventPrinterTest {
                 "One file.", "", "> again", "Error: boom", "");
     }
 
-    private static Compactor.Result result(String summary) {
-        return new Compactor.Result(summary, "kept", 12_345, Usage.EMPTY, JsonNodeFactory.instance.objectNode());
+    private static CompactionResult result(String summary) {
+        return new CompactionResult(summary, "kept", 12_345, Usage.EMPTY, JsonNodeFactory.instance.objectNode());
     }
 
     @Test

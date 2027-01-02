@@ -17,8 +17,12 @@ import com.goodspb.piji.ai.SystemMessage;
 import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.ai.provider.FauxProvider;
+import com.goodspb.piji.session.compaction.CompactionDetails;
 import com.goodspb.piji.session.compaction.CompactionException;
+import com.goodspb.piji.session.compaction.CompactionPreparation;
 import com.goodspb.piji.session.compaction.CompactionPrompts;
+import com.goodspb.piji.session.compaction.CompactionResult;
+import com.goodspb.piji.session.compaction.Summarizer;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -42,13 +46,19 @@ class CompactorTest {
     }
 
     private static CompactionPreparation preparation(List<AgentMessage> toSummarize, List<AgentMessage> prefix,
-            String previousSummary, FileOperations files) {
+            String previousSummary) {
         return new CompactionPreparation("kept", toSummarize, prefix, !prefix.isEmpty(), 1234, previousSummary,
-                files);
+                null);
     }
 
-    private Compactor.Result compact(CompactionPreparation preparation, String instructions) {
-        return Compactor.compact(preparation, ai, FauxProvider.SCRIPTED, StreamOptions.defaults(), instructions);
+    private CompactionResult compact(CompactionPreparation preparation, String instructions) {
+        return compact(preparation, FileOperations.NONE, instructions);
+    }
+
+    private CompactionResult compact(CompactionPreparation preparation, FileOperations files, String instructions) {
+        return new Summarizer(ai, FauxProvider.SCRIPTED, StreamOptions.defaults())
+                .withDetails((messages, previous) -> new CompactionDetails.Collected(files.format(), files.details()))
+                .summarize(preparation, instructions);
     }
 
     @Test
@@ -56,8 +66,8 @@ class CompactorTest {
         reply("## Goal\nFix it");
         var files = new FileOperations(List.of("a.txt"), List.of("b.txt"));
 
-        var result = compact(preparation(List.of(user("Fix the bug"), assistant("Done.", 10)), List.of(), null,
-                files), null);
+        var result = compact(preparation(List.of(user("Fix the bug"), assistant("Done.", 10)), List.of(), null),
+                files, null);
 
         assertThat(result.summary()).isEqualTo("## Goal\nFix it" + files.format());
         assertThat(result.firstKeptEntryId()).isEqualTo("kept");
@@ -75,7 +85,7 @@ class CompactorTest {
     void updatesThePreviousSummaryAndAddsTheFocus() {
         reply("updated");
 
-        compact(preparation(List.of(user("more")), List.of(), "old summary", FileOperations.NONE), "the tests");
+        compact(preparation(List.of(user("more")), List.of(), "old summary"), "the tests");
 
         assertThat(prompt(requests.getFirst())).isEqualTo("<conversation>\n[User]: more\n</conversation>\n\n"
                 + "<previous-summary>\nold summary\n</previous-summary>\n\n" + CompactionPrompts.UPDATE
@@ -88,7 +98,7 @@ class CompactorTest {
         reply("turn start");
         List<AgentMessage> prefix = List.of(user("Do it"), toolCalls(call("c1", "read", "a.txt")), result("c1", "x"));
 
-        var result = compact(preparation(List.of(user("earlier")), prefix, null, FileOperations.NONE), null);
+        var result = compact(preparation(List.of(user("earlier")), prefix, null), null);
 
         assertThat(result.summary()).isEqualTo("history\n\n---\n\n**Turn Context (split turn):**\n\nturn start");
         assertThat(prompt(requests.get(1))).isEqualTo("# Conversation\n[User]: Do it\n\n"
@@ -100,19 +110,19 @@ class CompactorTest {
     void aSplitTurnWithNothingBeforeItKeepsThePreviousSummary() {
         reply("turn start");
 
-        var withPrevious = compact(preparation(List.of(), List.of(user("Do it")), "old", FileOperations.NONE), null);
+        var withPrevious = compact(preparation(List.of(), List.of(user("Do it")), "old"), null);
         assertThat(withPrevious.summary()).startsWith("old\n\n---\n\n");
         assertThat(requests).hasSize(1);
 
         reply("turn start");
-        var withoutPrevious = compact(preparation(List.of(), List.of(user("Do it")), null, FileOperations.NONE),
+        var withoutPrevious = compact(preparation(List.of(), List.of(user("Do it")), null),
                 null);
         assertThat(withoutPrevious.summary()).startsWith("No prior history.\n\n---\n\n");
     }
 
     @Test
     void rejectsResponsesThatCannotBecomeACheckpoint() {
-        var preparation = preparation(List.of(user("hi")), List.of(), null, FileOperations.NONE);
+        var preparation = preparation(List.of(user("hi")), List.of(), null);
 
         faux.enqueue(FauxProvider.failure(StopReason.ERROR, "boom"));
         assertThatThrownBy(() -> compact(preparation, null)).isInstanceOf(CompactionException.class)

@@ -122,13 +122,13 @@ languages use it to drive piji; see [docs/rpc.md](docs/rpc.md).
 
 ## Libraries
 
-piji is library-first. The CLI sits on top of three modules you can use on their own:
+piji is library-first. The CLI sits on top of four modules you can use on their own:
 
 | Module | What it does |
 |---|---|
 | `piji-ai` | Streaming LLM API: messages, providers (Anthropic, OpenAI Responses, Google Gemini, OpenAI-compatible), model registry, tool schemas |
 | `piji-agent` | The agent loop: tool calls, steering and follow-up messages, abort, events |
-| `piji-session` | For long-lived conversations: sessions you can branch and keep in your own database, and compaction |
+| `piji-session` | For long-lived conversations: an agent that keeps its session in your own database, branching, and compaction |
 | `piji-coding-agent` | Coding tools, system prompt, context files, skills, prompts, settings, sessions and compaction |
 
 See [Install](#the-libraries) for the Maven coordinates.

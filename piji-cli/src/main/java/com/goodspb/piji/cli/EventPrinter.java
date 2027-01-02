@@ -15,7 +15,7 @@ import com.goodspb.piji.ai.ToolResultMessage;
 import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.coding.CodingMessage;
 import com.goodspb.piji.coding.resources.SkillInvocation;
-import com.goodspb.piji.coding.CompactionEvent;
+import com.goodspb.piji.session.CompactionEvent;
 import com.goodspb.piji.session.SessionMessage;
 import java.util.ArrayList;
 import java.util.HashMap;

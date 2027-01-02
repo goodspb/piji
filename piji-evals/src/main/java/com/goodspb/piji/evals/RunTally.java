@@ -6,7 +6,7 @@ import com.goodspb.piji.ai.AssistantMessage;
 import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.ModelCost;
 import com.goodspb.piji.ai.Usage;
-import com.goodspb.piji.coding.CompactionEvent;
+import com.goodspb.piji.session.CompactionEvent;
 import java.time.Duration;
 import org.jspecify.annotations.Nullable;
 

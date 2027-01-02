@@ -1,11 +1,11 @@
-package com.goodspb.piji.coding;
+package com.goodspb.piji.session;
 
-import com.goodspb.piji.coding.compaction.Compactor;
+import com.goodspb.piji.session.compaction.CompactionResult;
 import org.jspecify.annotations.Nullable;
 
 /**
  * A compaction starting or ending, Pi's {@code compaction_start} and {@code compaction_end} session events.
- * Listeners added with {@link AgentSession#subscribeCompaction} receive them on the thread that compacts.
+ * Listeners added with {@link SessionAgent#subscribeCompaction} receive them on the thread that compacts.
  */
 public sealed interface CompactionEvent {
 
@@ -42,6 +42,6 @@ public sealed interface CompactionEvent {
      * @param willRetry whether the interrupted turn runs again, after an overflow
      * @param errorMessage what went wrong, or {@code null} if it succeeded or was cancelled
      */
-    record End(Reason reason, Compactor.@Nullable Result result, boolean aborted, boolean willRetry,
+    record End(Reason reason, @Nullable CompactionResult result, boolean aborted, boolean willRetry,
             @Nullable String errorMessage) implements CompactionEvent {}
 }

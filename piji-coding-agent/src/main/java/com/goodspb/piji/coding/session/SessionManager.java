@@ -188,6 +188,16 @@ public final class SessionManager {
     }
 
     /**
+     * Returns the conversation itself, such as for a {@link com.goodspb.piji.session.SessionAgent}. A
+     * {@linkplain #newSession() new session} or {@linkplain #fork fork} replaces it with another one.
+     *
+     * @return the current session
+     */
+    public synchronized Session session() {
+        return session;
+    }
+
+    /**
      * Returns the session id.
      *
      * @return the id

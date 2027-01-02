@@ -1,4 +1,4 @@
-package com.goodspb.piji.coding;
+package com.goodspb.piji.session;
 
 import com.goodspb.piji.agent.Agent;
 import com.goodspb.piji.agent.AgentEvent;
@@ -16,15 +16,14 @@ import com.goodspb.piji.ai.StreamOptions;
 import com.goodspb.piji.ai.SystemMessage;
 import com.goodspb.piji.ai.Transcripts;
 import com.goodspb.piji.ai.UserMessage;
-import com.goodspb.piji.coding.CompactionEvent.Reason;
-import com.goodspb.piji.coding.compaction.CompactionPreparation;
-import com.goodspb.piji.coding.compaction.Compactor;
-import com.goodspb.piji.coding.session.SessionManager;
-import com.goodspb.piji.session.SessionEntry;
+import com.goodspb.piji.session.CompactionEvent.Reason;
 import com.goodspb.piji.session.SessionEntry.CompactionEntry;
 import com.goodspb.piji.session.compaction.CompactionException;
+import com.goodspb.piji.session.compaction.CompactionPreparation;
+import com.goodspb.piji.session.compaction.CompactionResult;
 import com.goodspb.piji.session.compaction.CompactionSettings;
 import com.goodspb.piji.session.compaction.ContextTokens;
+import com.goodspb.piji.session.compaction.Summarizer;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -32,7 +31,7 @@ import java.util.function.Consumer;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The compaction side of {@link AgentSession}, Pi's {@code compact}, {@code _checkCompaction} and
+ * The compaction side of {@link SessionAgent}, Pi's {@code compact}, {@code _checkCompaction} and
  * {@code _runAutoCompaction}: manual compaction, the threshold checks before a prompt, between turns and after
  * a run, and the one compact-and-retry attempt after a context overflow.
  */
@@ -44,19 +43,19 @@ final class SessionCompactor {
             "Truncated response recovery failed after one compact-and-retry attempt.";
 
     private final Agent agent;
-    private final AgentOptions options;
-    private final SessionManager sessions;
+    private final Session session;
     private final CompactionSettings settings;
+    private final SessionAgentOptions options;
     private final List<Consumer<CompactionEvent>> listeners = new CopyOnWriteArrayList<>();
     private volatile @Nullable CancellationToken running;
     private volatile boolean overflowRecoveryAttempted;
     private volatile boolean thresholdCompactionFailed;
 
-    SessionCompactor(Agent agent, AgentOptions options, SessionManager sessions, CompactionSettings settings) {
+    SessionCompactor(Agent agent, SessionAgentOptions options) {
         this.agent = agent;
         this.options = options;
-        this.sessions = sessions;
-        this.settings = settings;
+        this.session = options.session();
+        this.settings = options.compaction();
     }
 
     Subscription subscribe(Consumer<CompactionEvent> listener) {
@@ -103,18 +102,18 @@ final class SessionCompactor {
      *
      * @throws CompactionException if there is nothing to compact or the summary fails
      */
-    Compactor.Result compact(@Nullable String customInstructions) {
+    CompactionResult compact(@Nullable String customInstructions) {
         CancellationToken token = CancellationToken.create();
         running = token;
         emit(new CompactionEvent.Start(Reason.MANUAL));
         try {
-            List<SessionEntry> path = sessions.branchPath();
+            List<SessionEntry> path = session.branchPath();
             CompactionPreparation preparation = CompactionPreparation.prepare(path, settings.keepRecentTokens())
                     .orElseThrow(() -> new CompactionException(!path.isEmpty()
                             && path.getLast() instanceof CompactionEntry
                             ? "Already compacted" : "Nothing to compact (session too small)"));
-            Compactor.Result result = summarize(preparation, token, customInstructions);
-            agent.replaceMessages(sessions.buildContext().messages());
+            CompactionResult result = summarize(preparation, token, customInstructions);
+            agent.replaceMessages(session.buildContext().messages());
             running = null;
             emit(new CompactionEvent.End(Reason.MANUAL, result, false, false, null));
             return result;
@@ -182,11 +181,11 @@ final class SessionCompactor {
         if (!settings.enabled() || model.contextWindow() <= 0) {
             return null;
         }
-        long contextTokens = CompactionPreparation.contextTokens(sessions.branchPath());
+        long contextTokens = CompactionPreparation.contextTokens(session.branchPath());
         if (!settings.shouldCompact(contextTokens, model.contextWindow())) {
             return null;
         }
-        return compactAutomatically(Reason.THRESHOLD, false, false) ? sessions.buildContext().messages() : null;
+        return compactAutomatically(Reason.THRESHOLD, false, false) ? session.buildContext().messages() : null;
     }
 
     /**
@@ -213,15 +212,15 @@ final class SessionCompactor {
      * response stays in the session file on a branch of its own. Pi records a {@code context_edit} instead.
      */
     private void omit(AssistantMessage message) {
-        List<SessionEntry> path = sessions.branchPath();
+        List<SessionEntry> path = session.branchPath();
         if (!path.isEmpty() && path.getLast() instanceof SessionEntry.MessageEntry entry
                 && entry.message().equals(AgentMessage.of(message))) {
             if (entry.parentId() == null) {
-                sessions.resetLeaf();
+                session.resetLeaf();
             } else {
-                sessions.branch(entry.parentId());
+                session.branch(entry.parentId());
             }
-            agent.replaceMessages(sessions.buildContext().messages());
+            agent.replaceMessages(session.buildContext().messages());
         }
     }
 
@@ -237,7 +236,7 @@ final class SessionCompactor {
             return false;
         }
         Optional<CompactionPreparation> preparation =
-                CompactionPreparation.prepare(sessions.branchPath(), settings.keepRecentTokens());
+                CompactionPreparation.prepare(session.branchPath(), settings.keepRecentTokens());
         if (preparation.isEmpty()) {
             return false;
         }
@@ -245,9 +244,9 @@ final class SessionCompactor {
         running = token;
         emit(new CompactionEvent.Start(reason));
         try {
-            Compactor.Result result = summarize(preparation.get(), token, null);
+            CompactionResult result = summarize(preparation.get(), token, null);
             if (idle) {
-                agent.replaceMessages(sessions.buildContext().messages());
+                agent.replaceMessages(session.buildContext().messages());
             }
             running = null;
             emit(new CompactionEvent.End(reason, result, false, willRetry, null));
@@ -267,28 +266,30 @@ final class SessionCompactor {
     }
 
     /** Writes the summary with the session's model and records the compaction entry. */
-    private Compactor.Result summarize(CompactionPreparation preparation, CancellationToken token,
+    private CompactionResult summarize(CompactionPreparation preparation, CancellationToken token,
             @Nullable String customInstructions) {
         AgentState state = agent.state();
         Model model = state.model();
-        StreamOptions request = options.streamOptions().withThinking(state.thinking()).withCancel(token);
-        String key = options.apiKeys().apiKey(model.provider());
+        AgentOptions agentOptions = options.agent();
+        StreamOptions request = agentOptions.streamOptions().withThinking(state.thinking()).withCancel(token);
+        String key = agentOptions.apiKeys().apiKey(model.provider());
         if (key != null) {
             request = request.withApiKey(key);
         }
-        Compactor.Result result = Compactor.compact(preparation, options.ai(), model, request, customInstructions);
+        CompactionResult result = new Summarizer(agentOptions.ai(), model, request, options.compactionPrompts(),
+                options.compactionDetails()).summarize(preparation, customInstructions);
         if (token.isCancelled()) {
             throw new CompactionException("Compaction cancelled");
         }
         SystemMessage system = Transcripts.currentSystemMessage(
-                AgentMessage.llmMessages(sessions.buildContext().messages())).orElse(null);
-        sessions.appendCompaction(result.summary(), result.firstKeptEntryId(), result.tokensBefore(), system,
+                AgentMessage.llmMessages(session.buildContext().messages())).orElse(null);
+        session.appendCompaction(result.summary(), result.firstKeptEntryId(), result.tokensBefore(), system,
                 result.details());
         return result;
     }
 
     private @Nullable CompactionEntry latestCompaction() {
-        List<SessionEntry> path = sessions.branchPath();
+        List<SessionEntry> path = session.branchPath();
         for (SessionEntry entry : path.reversed()) {
             if (entry instanceof CompactionEntry compaction) {
                 return compaction;

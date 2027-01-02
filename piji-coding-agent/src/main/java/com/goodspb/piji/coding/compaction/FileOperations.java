@@ -5,6 +5,7 @@ import com.goodspb.piji.agent.LlmMessage;
 import com.goodspb.piji.ai.AssistantContent;
 import com.goodspb.piji.ai.AssistantMessage;
 import com.goodspb.piji.ai.ToolCall;
+import com.goodspb.piji.session.compaction.CompactionDetails;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -68,6 +69,18 @@ public record FileOperations(List<String> readFiles, List<String> modifiedFiles)
         }
         read.removeAll(modified);
         return new FileOperations(List.copyOf(read), List.copyOf(modified));
+    }
+
+    /**
+     * Collects the files as the details of a compaction; pass it as {@link CompactionDetails}.
+     *
+     * @param messages the messages being compacted
+     * @param previous the details of the previous compaction, if any
+     * @return the {@linkplain #format() text} for the summary and the {@linkplain #details() data} to record
+     */
+    public static CompactionDetails.Collected collect(List<AgentMessage> messages, @Nullable JsonNode previous) {
+        FileOperations files = of(messages, previous);
+        return new CompactionDetails.Collected(files.format(), files.details());
     }
 
     /**
