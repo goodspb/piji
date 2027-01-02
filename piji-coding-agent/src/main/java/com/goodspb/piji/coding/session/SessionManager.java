@@ -1,44 +1,30 @@
 package com.goodspb.piji.coding.session;
 
 import com.goodspb.piji.agent.AgentMessage;
-import com.goodspb.piji.agent.LlmMessage;
-import com.goodspb.piji.ai.AssistantMessage;
 import com.goodspb.piji.ai.SystemMessage;
 import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.ai.UserContent;
-import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.coding.CodingMessage;
-import com.goodspb.piji.coding.session.SessionEntry.BranchSummaryEntry;
-import com.goodspb.piji.coding.session.SessionEntry.CompactionEntry;
-import com.goodspb.piji.coding.session.SessionEntry.CustomEntry;
-import com.goodspb.piji.coding.session.SessionEntry.CustomMessageEntry;
-import com.goodspb.piji.coding.session.SessionEntry.LabelEntry;
-import com.goodspb.piji.coding.session.SessionEntry.MessageEntry;
-import com.goodspb.piji.coding.session.SessionEntry.ModelChangeEntry;
-import com.goodspb.piji.coding.session.SessionEntry.ThinkingLevelChangeEntry;
+import com.goodspb.piji.session.InMemorySessionStore;
+import com.goodspb.piji.session.Session;
+import com.goodspb.piji.session.SessionContext;
+import com.goodspb.piji.session.SessionEntry;
+import com.goodspb.piji.session.SessionException;
 import com.goodspb.piji.session.SessionMessage;
+import com.goodspb.piji.session.SessionStore;
+import com.goodspb.piji.session.SessionTreeNode;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
-import java.util.function.Function;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
 
 /**
- * A conversation kept as an append-only tree of entries in a JSONL file, in Pi's session format.
+ * A {@link Session} kept in a JSONL file, in Pi's session format.
  *
  * <p>Every entry names its parent. The leaf is the entry the next append attaches to; {@link #branch(String)}
  * moves it to an earlier entry, so new entries start a branch and nothing is rewritten. {@link #buildContext()}
@@ -58,16 +44,22 @@ public final class SessionManager {
 
     private SessionHeader header;
     private @Nullable Path sessionFile;
-    private boolean flushed;
-    private final List<SessionEntry> entries = new ArrayList<>();
-    private final Map<String, SessionEntry> byId = new LinkedHashMap<>();
-    private final Map<String, LabelEntry> labels = new LinkedHashMap<>();
-    private @Nullable String leafId;
+    private Session session;
 
     private SessionManager(Path cwd, @Nullable Path sessionDir) {
-        this.cwd = cwd.toAbsolutePath().normalize().toString();
+        this.cwd = absolute(cwd);
         this.sessionDir = sessionDir == null ? null : sessionDir.toAbsolutePath().normalize();
-        this.header = newHeader(now(), null);
+        this.header = newHeader(now(), this.cwd, null);
+        this.sessionFile = defaultFile(header);
+        this.session = Session.open(store(header, sessionFile), header.id());
+    }
+
+    private SessionManager(SessionHeader header, Path cwd, Path sessionDir, Path file, SessionStore store) {
+        this.cwd = absolute(cwd);
+        this.sessionDir = sessionDir.toAbsolutePath().normalize();
+        this.header = header;
+        this.sessionFile = file;
+        this.session = Session.open(store, header.id());
     }
 
     // Factories
@@ -80,9 +72,7 @@ public final class SessionManager {
      * @return the session
      */
     public static SessionManager create(Path cwd, Path sessionDir) {
-        var manager = new SessionManager(cwd, sessionDir);
-        manager.newSession();
-        return manager;
+        return new SessionManager(cwd, sessionDir);
     }
 
     /**
@@ -98,35 +88,24 @@ public final class SessionManager {
     public static SessionManager open(Path file, Path cwd, Path sessionDir) {
         Path path = file.toAbsolutePath().normalize();
         if (!Files.exists(path)) {
-            var manager = new SessionManager(cwd, sessionDir);
-            manager.newSession();
-            manager.sessionFile = path;
-            return manager;
+            SessionHeader header = newHeader(now(), absolute(cwd), null);
+            return new SessionManager(header, cwd, sessionDir, path, SessionFileStore.create(path, header));
         }
-        Loaded loaded = load(path);
+        Loaded loaded = SessionFiles.load(path);
         if (loaded == null) {
             if (size(path) > 0) {
                 throw new SessionException("Session file is not a valid piji session: " + path);
             }
-            var manager = new SessionManager(cwd, sessionDir);
-            manager.newSession();
-            manager.sessionFile = path;
-            manager.rewriteFile();
-            manager.flushed = true;
-            return manager;
+            SessionHeader header = newHeader(now(), absolute(cwd), null);
+            return new SessionManager(header, cwd, sessionDir, path, SessionFileStore.initialize(path, header));
         }
         SessionHeader header = loaded.header();
         if (header.version() < CURRENT_VERSION) {
             throw new SessionException("Session file " + path + " uses session format version " + header.version()
                     + "; piji reads version " + CURRENT_VERSION + ". Open it once with a current Pi to upgrade it.");
         }
-        var manager = new SessionManager(header.cwd().isEmpty() ? cwd : Path.of(header.cwd()), sessionDir);
-        manager.header = header;
-        manager.sessionFile = path;
-        manager.flushed = true;
-        manager.entries.addAll(loaded.entries());
-        manager.rebuildIndex();
-        return manager;
+        return new SessionManager(header, header.cwd().isEmpty() ? cwd : Path.of(header.cwd()), sessionDir, path,
+                SessionFileStore.opened(path, loaded));
     }
 
     /**
@@ -148,9 +127,7 @@ public final class SessionManager {
      * @return the session
      */
     public static SessionManager inMemory(Path cwd) {
-        var manager = new SessionManager(cwd, null);
-        manager.newSession();
-        return manager;
+        return new SessionManager(cwd, null);
     }
 
     /**
@@ -196,13 +173,9 @@ public final class SessionManager {
      * @return the new session file, or {@code null} for an in-memory session
      */
     public synchronized @Nullable Path newSession(@Nullable String parentSession) {
-        Instant now = now();
-        header = newHeader(now, parentSession);
-        entries.clear();
-        rebuildIndex();
-        flushed = false;
-        sessionFile = sessionDir == null ? null : sessionDir.resolve(SessionFiles.fileName(now, header.id()));
-        return sessionFile;
+        SessionHeader next = newHeader(now(), cwd, parentSession);
+        Path file = defaultFile(next);
+        return replace(next, file, Session.open(store(next, file), next.id()));
     }
 
     /**
@@ -259,14 +232,11 @@ public final class SessionManager {
      * @param message a model message, a {@link SessionMessage.CustomMessage} or a
      *     {@link CodingMessage.BashExecution}
      * @return the new entry's id
-     * @throws IllegalArgumentException for a summary message
+     * @throws IllegalArgumentException for a summary message, or another message a session file cannot hold
      * @throws SessionException if the entry cannot be written; the session is then unchanged
      */
     public synchronized String appendMessage(AgentMessage message) {
-        if (message instanceof SessionMessage.CompactionSummary || message instanceof SessionMessage.BranchSummary) {
-            throw new IllegalArgumentException("Append summaries with appendCompaction or branchWithSummary");
-        }
-        return append(id -> new MessageEntry(id, leafId, now(), message));
+        return session.appendMessage(message);
     }
 
     /**
@@ -276,8 +246,7 @@ public final class SessionManager {
      * @return the new entry's id
      */
     public synchronized String appendThinkingLevelChange(ThinkingLevel level) {
-        String name = level.name().toLowerCase(Locale.ROOT);
-        return append(id -> new ThinkingLevelChangeEntry(id, leafId, now(), name));
+        return session.appendThinkingLevelChange(level);
     }
 
     /**
@@ -288,7 +257,7 @@ public final class SessionManager {
      * @return the new entry's id
      */
     public synchronized String appendModelChange(String provider, String modelId) {
-        return append(id -> new ModelChangeEntry(id, leafId, now(), provider, modelId));
+        return session.appendModelChange(provider, modelId);
     }
 
     /**
@@ -318,8 +287,7 @@ public final class SessionManager {
      */
     public synchronized String appendCompaction(String summary, String firstKeptEntryId, long tokensBefore,
             @Nullable SystemMessage systemMessage, @Nullable JsonNode details) {
-        return append(id -> new CompactionEntry(
-                id, leafId, now(), summary, firstKeptEntryId, tokensBefore, systemMessage, details));
+        return session.appendCompaction(summary, firstKeptEntryId, tokensBefore, systemMessage, details);
     }
 
     /**
@@ -330,7 +298,7 @@ public final class SessionManager {
      * @return the new entry's id
      */
     public synchronized String appendCustomEntry(String customType, @Nullable JsonNode data) {
-        return append(id -> new CustomEntry(id, leafId, now(), customType, data));
+        return session.appendCustomEntry(customType, data);
     }
 
     /**
@@ -344,7 +312,7 @@ public final class SessionManager {
      */
     public synchronized String appendCustomMessageEntry(
             String customType, List<UserContent> content, boolean display, @Nullable JsonNode details) {
-        return append(id -> new CustomMessageEntry(id, leafId, now(), customType, content, details, display));
+        return session.appendCustomMessageEntry(customType, content, display, details);
     }
 
     /**
@@ -356,9 +324,7 @@ public final class SessionManager {
      * @throws IllegalArgumentException if there is no such entry
      */
     public synchronized String appendLabelChange(String targetId, @Nullable String label) {
-        requireEntry(targetId);
-        String value = label == null || label.isEmpty() ? null : label;
-        return append(id -> new LabelEntry(id, leafId, now(), targetId, value));
+        return session.appendLabelChange(targetId, label);
     }
 
     // Branching
@@ -370,13 +336,12 @@ public final class SessionManager {
      * @throws IllegalArgumentException if there is no such entry
      */
     public synchronized void branch(String entryId) {
-        requireEntry(entryId);
-        leafId = entryId;
+        session.branch(entryId);
     }
 
     /** Moves the leaf before the first entry; the next append starts a new root. */
     public synchronized void resetLeaf() {
-        leafId = null;
+        session.resetLeaf();
     }
 
     /**
@@ -388,12 +353,7 @@ public final class SessionManager {
      * @throws IllegalArgumentException if there is no such entry
      */
     public synchronized String branchWithSummary(@Nullable String entryId, String summary) {
-        if (entryId != null) {
-            requireEntry(entryId);
-        }
-        String fromId = leafId == null ? "root" : leafId;
-        leafId = entryId;
-        return append(id -> new BranchSummaryEntry(id, entryId, now(), fromId, summary));
+        return session.branchWithSummary(entryId, summary);
     }
 
     /**
@@ -406,35 +366,9 @@ public final class SessionManager {
      * @throws IllegalArgumentException if there is no such entry
      */
     public synchronized @Nullable Path fork(String entryId) {
-        requireEntry(entryId);
-        Path previousFile = sessionFile;
-        List<SessionEntry> kept = SessionForks.withoutLabels(SessionContexts.path(byId, entryId));
-        var keptIds = new ArrayList<String>();
-        kept.forEach(entry -> keptIds.add(entry.id()));
-        var labelEntries = new ArrayList<SessionEntry>();
-        String parent = kept.getLast().id();
-        Set<String> used = new HashSet<>(keptIds);
-        for (LabelEntry label : labels.values()) {
-            if (keptIds.contains(label.targetId())) {
-                String id = SessionIds.entryId(used);
-                used.add(id);
-                labelEntries.add(new LabelEntry(id, parent, label.timestamp(), label.targetId(), label.label()));
-                parent = id;
-            }
-        }
-        Instant now = now();
-        header = newHeader(now, sessionDir != null && previousFile != null ? previousFile.toString() : null);
-        entries.clear();
-        entries.addAll(kept);
-        entries.addAll(labelEntries);
-        rebuildIndex();
-        sessionFile = sessionDir == null ? null : sessionDir.resolve(SessionFiles.fileName(now, header.id()));
-        flushed = false;
-        if (sessionFile != null && hasConversation()) {
-            rewriteFile();
-            flushed = true;
-        }
-        return sessionFile;
+        SessionHeader next = newHeader(now(), cwd, sessionFile == null ? null : sessionFile.toString());
+        Path file = defaultFile(next);
+        return replace(next, file, session.fork(entryId, store(next, file), next.id()));
     }
 
     // Reading
@@ -445,7 +379,7 @@ public final class SessionManager {
      * @return the leaf id, or {@code null} before the first entry
      */
     public synchronized @Nullable String leafId() {
-        return leafId;
+        return session.leafId();
     }
 
     /**
@@ -455,7 +389,7 @@ public final class SessionManager {
      * @return the entry, if there is one with that id
      */
     public synchronized Optional<SessionEntry> entry(String id) {
-        return Optional.ofNullable(byId.get(id));
+        return session.entry(id);
     }
 
     /**
@@ -465,7 +399,7 @@ public final class SessionManager {
      * @return the children
      */
     public synchronized List<SessionEntry> children(String parentId) {
-        return entries.stream().filter(entry -> parentId.equals(entry.parentId())).toList();
+        return session.children(parentId);
     }
 
     /**
@@ -475,7 +409,7 @@ public final class SessionManager {
      * @return the label, if any
      */
     public synchronized Optional<String> label(String id) {
-        return Optional.ofNullable(labels.get(id)).map(LabelEntry::label);
+        return session.label(id);
     }
 
     /**
@@ -484,7 +418,7 @@ public final class SessionManager {
      * @return the entries
      */
     public synchronized List<SessionEntry> entries() {
-        return List.copyOf(entries);
+        return session.entries();
     }
 
     /**
@@ -493,7 +427,7 @@ public final class SessionManager {
      * @return the current branch
      */
     public synchronized List<SessionEntry> branchPath() {
-        return List.copyOf(SessionContexts.path(byId, leafId));
+        return session.branchPath();
     }
 
     /**
@@ -503,7 +437,7 @@ public final class SessionManager {
      * @return the branch, empty if there is no such entry
      */
     public synchronized List<SessionEntry> branchPath(String entryId) {
-        return List.copyOf(SessionContexts.path(byId, entryId));
+        return session.branchPath(entryId);
     }
 
     /**
@@ -512,7 +446,7 @@ public final class SessionManager {
      * @return the context
      */
     public synchronized SessionContext buildContext() {
-        return SessionContexts.build(byId, leafId);
+        return session.buildContext();
     }
 
     /**
@@ -522,132 +456,37 @@ public final class SessionManager {
      * @return the roots
      */
     public synchronized List<SessionTreeNode> tree() {
-        Map<String, List<SessionEntry>> childrenOf = new HashMap<>();
-        var roots = new ArrayList<SessionEntry>();
-        for (SessionEntry entry : entries) {
-            String parent = entry.parentId();
-            if (parent == null || parent.equals(entry.id()) || !byId.containsKey(parent)) {
-                roots.add(entry);
-            } else {
-                childrenOf.computeIfAbsent(parent, key -> new ArrayList<>()).add(entry);
-            }
-        }
-        childrenOf.values().forEach(children -> children.sort(Comparator.comparing(SessionEntry::timestamp)));
-        // Built without recursion, as in Pi, so a long session cannot overflow the stack: list the entries
-        // parents first, then create the nodes children first.
-        var preorder = new ArrayList<SessionEntry>();
-        var stack = new ArrayDeque<SessionEntry>(roots);
-        while (!stack.isEmpty()) {
-            SessionEntry entry = stack.pop();
-            preorder.add(entry);
-            childrenOf.getOrDefault(entry.id(), List.of()).forEach(stack::push);
-        }
-        Map<String, SessionTreeNode> nodes = new HashMap<>();
-        for (SessionEntry entry : preorder.reversed()) {
-            List<SessionTreeNode> children = childrenOf.getOrDefault(entry.id(), List.of()).stream()
-                    .map(child -> nodes.get(child.id())).toList();
-            nodes.put(entry.id(), new SessionTreeNode(entry, children, label(entry.id()).orElse(null)));
-        }
-        return roots.stream().map(root -> nodes.get(root.id())).toList();
+        return session.tree();
     }
 
     // Internals
 
-    private String append(Function<String, SessionEntry> create) {
-        SessionEntry entry = create.apply(SessionIds.entryId(byId.keySet()));
-        String previousLeaf = leafId;
-        entries.add(entry);
-        byId.put(entry.id(), entry);
-        leafId = entry.id();
-        try {
-            persist(entry);
-        } catch (SessionException e) {
-            // An entry that was not written must not become the parent of later entries.
-            entries.removeLast();
-            byId.remove(entry.id());
-            leafId = previousLeaf;
-            throw e;
-        }
-        if (entry instanceof LabelEntry label) {
-            applyLabel(label);
-        }
-        return entry.id();
+    private @Nullable Path replace(SessionHeader newHeader, @Nullable Path newFile, Session newSession) {
+        header = newHeader;
+        sessionFile = newFile;
+        session = newSession;
+        return newFile;
     }
 
-    private void persist(SessionEntry entry) {
-        if (sessionFile == null) {
-            return;
-        }
-        if (flushed) {
-            SessionFiles.appendLine(sessionFile, SessionJson.line(SessionJson.encode(entry)));
-        } else if (hasConversation()) {
-            SessionFiles.writeNew(sessionFile, lines());
-            flushed = true;
-        }
+    private @Nullable Path defaultFile(SessionHeader of) {
+        return sessionDir == null ? null : sessionDir.resolve(SessionFiles.fileName(of.timestamp(), of.id()));
     }
 
-    private void rewriteFile() {
-        if (sessionFile != null) {
-            SessionFiles.overwrite(sessionFile, lines());
-        }
+    private static SessionStore store(SessionHeader header, @Nullable Path file) {
+        return file == null ? new InMemorySessionStore() : SessionFileStore.create(file, header);
     }
 
-    private List<String> lines() {
-        var lines = new ArrayList<String>(entries.size() + 1);
-        lines.add(SessionJson.line(SessionJson.encode(header)));
-        entries.forEach(entry -> lines.add(SessionJson.line(SessionJson.encode(entry))));
-        return lines;
+    private static SessionHeader newHeader(Instant now, String cwd, @Nullable String parentSession) {
+        return new SessionHeader(CURRENT_VERSION, SessionIds.sessionId(now), now, cwd, parentSession);
     }
 
-    private boolean hasConversation() {
-        for (SessionEntry entry : entries) {
-            if (entry instanceof MessageEntry(var id, var parent, var time, LlmMessage(var message))
-                    && (message instanceof UserMessage || message instanceof AssistantMessage)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private void rebuildIndex() {
-        byId.clear();
-        labels.clear();
-        leafId = null;
-        for (SessionEntry entry : entries) {
-            byId.put(entry.id(), entry);
-            leafId = entry.id();
-            if (entry instanceof LabelEntry label) {
-                applyLabel(label);
-            }
-        }
-    }
-
-    private void applyLabel(LabelEntry label) {
-        // Like Pi's Map: setting keeps an existing label's position, clearing removes it.
-        if (label.label() == null) {
-            labels.remove(label.targetId());
-        } else {
-            labels.put(label.targetId(), label);
-        }
-    }
-
-    private void requireEntry(String id) {
-        if (!byId.containsKey(id)) {
-            throw new IllegalArgumentException("Entry " + id + " not found");
-        }
+    private static String absolute(Path cwd) {
+        return cwd.toAbsolutePath().normalize().toString();
     }
 
     /** The current time at the millisecond precision of the file, so reloading gives equal entries. */
     private static Instant now() {
         return Instant.now().truncatedTo(ChronoUnit.MILLIS);
-    }
-
-    private SessionHeader newHeader(Instant now, @Nullable String parentSession) {
-        return new SessionHeader(CURRENT_VERSION, SessionIds.sessionId(now), now, cwd, parentSession);
-    }
-
-    private static @Nullable Loaded load(Path path) {
-        return SessionFiles.load(path);
     }
 
     private static long size(Path path) {

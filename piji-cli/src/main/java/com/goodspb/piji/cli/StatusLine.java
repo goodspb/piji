@@ -6,7 +6,7 @@ import com.goodspb.piji.ai.Model;
 import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.ai.Usage;
 import com.goodspb.piji.coding.compaction.CompactionPreparation;
-import com.goodspb.piji.coding.session.SessionEntry;
+import com.goodspb.piji.session.SessionEntry;
 import com.goodspb.piji.session.compaction.ContextTokens;
 import java.nio.file.Path;
 import java.util.ArrayList;

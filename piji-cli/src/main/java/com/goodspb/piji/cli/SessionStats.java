@@ -8,7 +8,7 @@ import com.goodspb.piji.ai.ToolCall;
 import com.goodspb.piji.ai.ToolResultMessage;
 import com.goodspb.piji.ai.Usage;
 import com.goodspb.piji.ai.UserMessage;
-import com.goodspb.piji.coding.session.SessionEntry;
+import com.goodspb.piji.session.SessionEntry;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;

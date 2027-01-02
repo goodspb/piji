@@ -10,7 +10,7 @@ import com.goodspb.piji.coding.AgentSession;
 import com.goodspb.piji.coding.BashResult;
 import com.goodspb.piji.coding.compaction.Compactor;
 import com.goodspb.piji.coding.session.AgentEventJson;
-import com.goodspb.piji.coding.session.MessageJson;
+import com.goodspb.piji.coding.session.CodingMessageJson;
 import com.goodspb.piji.coding.session.SessionManager;
 import java.io.BufferedInputStream;
 import java.io.IOException;
@@ -161,7 +161,7 @@ final class RpcMode {
             case "get_commands" -> success(id, type).set("data", NODES.objectNode().set("commands", commands()));
             case "get_messages" -> {
                 ArrayNode messages = NODES.arrayNode();
-                session.state().messages().forEach(message -> messages.add(MessageJson.encode(message)));
+                session.state().messages().forEach(message -> messages.add(CodingMessageJson.encode(message)));
                 ObjectNode data = NODES.objectNode();
                 data.set("messages", messages);
                 yield success(id, type).set("data", data);

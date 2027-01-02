@@ -9,7 +9,7 @@ import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.coding.AgentSession;
 import com.goodspb.piji.coding.session.AgentEventJson;
-import com.goodspb.piji.coding.session.MessageJson;
+import com.goodspb.piji.session.MessageJson;
 import java.io.PrintStream;
 import java.util.List;
 import java.util.concurrent.CompletionException;

@@ -1,4 +1,4 @@
-package com.goodspb.piji.coding.session;
+package com.goodspb.piji.session;
 
 import com.goodspb.piji.agent.AgentMessage;
 import com.goodspb.piji.ai.SystemMessage;
@@ -9,8 +9,8 @@ import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JsonNode;
 
 /**
- * One line of a session file after the header. Every entry has an id and the id of its parent, so the
- * entries of a file form a tree; the root's parent is {@code null}.
+ * One step of a session's history, and one line of a session file. Every entry has an id and the id of its parent,
+ * so the entries of a session form a tree; the root's parent is {@code null}.
  */
 public sealed interface SessionEntry {
 
@@ -36,8 +36,8 @@ public sealed interface SessionEntry {
     Instant timestamp();
 
     /**
-     * A transcript message: a model message, a {@link com.goodspb.piji.session.SessionMessage.CustomMessage} or a
-     * {@link com.goodspb.piji.coding.CodingMessage.BashExecution}.
+     * A transcript message: a model message, a {@link SessionMessage.CustomMessage} or an application's own
+     * message.
      *
      * @param id the entry id
      * @param parentId the parent id
@@ -81,8 +81,8 @@ public sealed interface SessionEntry {
      * @param firstKeptEntryId the first entry the context still holds
      * @param tokensBefore the context size before compaction
      * @param systemMessage the complete prompt and tool state at this point, if recorded
-     * @param details data about the compaction that the model does not see; piji's own compactions record the
-     *     files read and modified ({@code readFiles}, {@code modifiedFiles}), so the next one can carry them on
+     * @param details data about the compaction that the model does not see; the coding agent records the files read
+     *     and modified ({@code readFiles}, {@code modifiedFiles}), so the next one can carry them on
      */
     record CompactionEntry(
             String id, @Nullable String parentId, Instant timestamp, String summary, String firstKeptEntryId,

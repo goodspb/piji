@@ -1,4 +1,4 @@
-package com.goodspb.piji.coding.session;
+package com.goodspb.piji.session;
 
 import com.goodspb.piji.agent.AgentMessage;
 import com.goodspb.piji.agent.AppMessage;
@@ -20,8 +20,6 @@ import com.goodspb.piji.ai.Usage;
 import com.goodspb.piji.ai.UsageCost;
 import com.goodspb.piji.ai.UserContent;
 import com.goodspb.piji.ai.UserMessage;
-import com.goodspb.piji.coding.CodingMessage;
-import com.goodspb.piji.session.SessionMessage;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -34,7 +32,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Converts messages to and from Pi's JSON shape: a {@code role}, camelCase fields and timestamps in epoch
- * milliseconds. Session files and the CLI's JSON mode both use it.
+ * milliseconds. An application's own messages are converted by an {@link AppMessageCodec}.
  */
 public final class MessageJson {
 
@@ -43,8 +41,8 @@ public final class MessageJson {
     private MessageJson() {}
 
     /**
-     * Encodes a transcript message. An application message that is not a {@link SessionMessage} or a
-     * {@link CodingMessage} becomes an object with only its {@code role}.
+     * Encodes a transcript message. An application message that is not a {@link SessionMessage} becomes an object
+     * with only its {@code role}, which is enough to show that it was there but cannot be decoded.
      *
      * @param message the message
      * @return the JSON object
@@ -53,7 +51,6 @@ public final class MessageJson {
         return switch (message) {
             case LlmMessage(Message llm) -> encode(llm);
             case SessionMessage.CustomMessage custom -> custom(custom);
-            case CodingMessage.BashExecution bash -> bash(bash);
             case SessionMessage.BranchSummary branch -> timestamp(NODES.objectNode().put("role", branch.kind())
                     .put("summary", branch.summary()).put("fromId", branch.fromId()), branch.timestamp());
             case SessionMessage.CompactionSummary compaction -> timestamp(NODES.objectNode()
@@ -99,7 +96,6 @@ public final class MessageJson {
             case "custom" -> new SessionMessage.CustomMessage(text(node, "customType"),
                     userContents(node.get("content")), node.path("display").asBoolean(true),
                     optionalNode(node, "details"), time(node));
-            case "bashExecution" -> decodeBash(node);
             case "branchSummary" -> new SessionMessage.BranchSummary(text(node, "summary"),
                     node.path("fromId").asString("root"), time(node));
             case "compactionSummary" -> new SessionMessage.CompactionSummary(text(node, "summary"),
@@ -190,26 +186,6 @@ public final class MessageJson {
         return timestamp(node, message.timestamp());
     }
 
-    private static ObjectNode bash(CodingMessage.BashExecution message) {
-        var node = NODES.objectNode().put("role", message.kind()).put("command", message.command())
-                .put("output", message.output());
-        if (message.exitCode() != null) {
-            node.put("exitCode", message.exitCode());
-        }
-        node.put("cancelled", message.cancelled()).put("truncated", message.truncated());
-        if (message.fullOutputPath() != null) {
-            node.put("fullOutputPath", message.fullOutputPath());
-        }
-        if (message.fullOutputError() != null) {
-            node.put("fullOutputError", message.fullOutputError());
-        }
-        timestamp(node, message.timestamp());
-        if (message.excludeFromContext()) {
-            node.put("excludeFromContext", true);
-        }
-        return node;
-    }
-
     private static ObjectNode withContent(ObjectNode node, List<? extends Content> blocks) {
         node.set("content", contents(blocks));
         return node;
@@ -283,15 +259,6 @@ public final class MessageJson {
     }
 
     // Decoding
-
-    private static CodingMessage.BashExecution decodeBash(JsonNode node) {
-        JsonNode exitCode = node.get("exitCode");
-        return new CodingMessage.BashExecution(text(node, "command"), text(node, "output"),
-                exitCode != null && exitCode.isIntegralNumber() ? Integer.valueOf(exitCode.asInt()) : null,
-                node.path("cancelled").asBoolean(false), node.path("truncated").asBoolean(false),
-                optionalText(node, "fullOutputPath"), optionalText(node, "fullOutputError"),
-                node.path("excludeFromContext").asBoolean(false), time(node));
-    }
 
     private static SystemMessage decodeSystem(JsonNode node) {
         var sections = new LinkedHashMap<String, @Nullable String>();
@@ -377,7 +344,15 @@ public final class MessageJson {
         return content;
     }
 
-    static String text(JsonNode node, String field) {
+    /**
+     * Reads a field that must be a string, for an {@link AppMessageCodec}.
+     *
+     * @param node the JSON object
+     * @param field the field name
+     * @return the string
+     * @throws IllegalArgumentException if the field is missing or not a string
+     */
+    public static String text(JsonNode node, String field) {
         JsonNode value = node.get(field);
         if (value == null || !value.isString()) {
             throw new IllegalArgumentException("missing string field " + field);
@@ -385,7 +360,14 @@ public final class MessageJson {
         return value.asString();
     }
 
-    static @Nullable String optionalText(JsonNode node, String field) {
+    /**
+     * Reads a field that may be missing, for an {@link AppMessageCodec}.
+     *
+     * @param node the JSON object
+     * @param field the field name
+     * @return the string, or {@code null} if the field is missing or not a string
+     */
+    public static @Nullable String optionalText(JsonNode node, String field) {
         JsonNode value = node.get(field);
         return value != null && value.isString() ? value.asString() : null;
     }

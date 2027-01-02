@@ -1,5 +1,7 @@
 package com.goodspb.piji.coding.session;
 
+import com.goodspb.piji.session.SessionEntry;
+import com.goodspb.piji.session.SessionException;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -52,16 +54,13 @@ final class SessionFiles {
                 }
                 continue;
             }
-            SessionEntry entry = SessionJson.decode(node);
-            if (entry != null) {
-                entries.add(entry);
-            }
+            CodingMessageJson.ENTRIES.decode(node).ifPresent(entries::add);
         }
         if (header == null) {
             return null;
         }
         if (!text.isEmpty() && !text.endsWith("\n")) {
-            appendLine(file, "");
+            append(file, List.of(""));
         }
         return new SessionManager.Loaded(header, entries);
     }
@@ -90,9 +89,9 @@ final class SessionFiles {
         return infos;
     }
 
-    static void appendLine(Path file, String line) {
+    static void append(Path file, List<String> lines) {
         try {
-            Files.writeString(file, line + "\n", StandardCharsets.UTF_8, StandardOpenOption.APPEND);
+            Files.writeString(file, String.join("\n", lines) + "\n", StandardCharsets.UTF_8, StandardOpenOption.APPEND);
         } catch (IOException e) {
             throw new SessionException("Failed to write " + file + ": " + e.getMessage(), e);
         }

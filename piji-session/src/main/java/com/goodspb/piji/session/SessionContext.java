@@ -1,4 +1,4 @@
-package com.goodspb.piji.coding.session;
+package com.goodspb.piji.session;
 
 import com.goodspb.piji.agent.AgentMessage;
 import com.goodspb.piji.ai.ThinkingLevel;

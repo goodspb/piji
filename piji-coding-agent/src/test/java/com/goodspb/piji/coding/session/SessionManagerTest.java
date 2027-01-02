@@ -1,5 +1,9 @@
 package com.goodspb.piji.coding.session;
 
+import com.goodspb.piji.session.SessionContext;
+import com.goodspb.piji.session.SessionEntry;
+import com.goodspb.piji.session.SessionException;
+import com.goodspb.piji.session.SessionTreeNode;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -12,11 +16,11 @@ import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.ai.Usage;
 import com.goodspb.piji.ai.UserMessage;
-import com.goodspb.piji.coding.session.SessionContext.ModelRef;
-import com.goodspb.piji.coding.session.SessionEntry.CompactionEntry;
-import com.goodspb.piji.coding.session.SessionEntry.LabelEntry;
-import com.goodspb.piji.coding.session.SessionEntry.MessageEntry;
-import com.goodspb.piji.coding.session.SessionEntry.UnknownEntry;
+import com.goodspb.piji.session.SessionContext.ModelRef;
+import com.goodspb.piji.session.SessionEntry.CompactionEntry;
+import com.goodspb.piji.session.SessionEntry.LabelEntry;
+import com.goodspb.piji.session.SessionEntry.MessageEntry;
+import com.goodspb.piji.session.SessionEntry.UnknownEntry;
 import com.goodspb.piji.session.SessionMessage;
 import java.io.IOException;
 import java.nio.file.Files;

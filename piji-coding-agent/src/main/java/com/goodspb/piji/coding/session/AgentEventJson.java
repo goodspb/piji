@@ -11,8 +11,9 @@ import com.goodspb.piji.ai.ToolResultMessage;
 import com.goodspb.piji.ai.Usage;
 import com.goodspb.piji.coding.CompactionEvent;
 import com.goodspb.piji.coding.compaction.Compactor;
-import java.util.Locale;
+import com.goodspb.piji.session.MessageJson;
 import java.util.List;
+import java.util.Locale;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
@@ -158,7 +159,7 @@ public final class AgentEventJson {
     }
 
     private static ObjectNode message(AgentMessage message) {
-        return MessageJson.encode(message);
+        return CodingMessageJson.encode(message);
     }
 
     private static ObjectNode assistant(AssistantMessage message) {

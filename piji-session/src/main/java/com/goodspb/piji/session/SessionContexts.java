@@ -1,18 +1,17 @@
-package com.goodspb.piji.coding.session;
+package com.goodspb.piji.session;
 
 import com.goodspb.piji.agent.AgentMessage;
 import com.goodspb.piji.agent.LlmMessage;
 import com.goodspb.piji.ai.AssistantMessage;
 import com.goodspb.piji.ai.SystemMessage;
 import com.goodspb.piji.ai.ThinkingLevel;
-import com.goodspb.piji.coding.session.SessionContext.ModelRef;
-import com.goodspb.piji.coding.session.SessionEntry.BranchSummaryEntry;
-import com.goodspb.piji.coding.session.SessionEntry.CompactionEntry;
-import com.goodspb.piji.coding.session.SessionEntry.CustomMessageEntry;
-import com.goodspb.piji.coding.session.SessionEntry.MessageEntry;
-import com.goodspb.piji.coding.session.SessionEntry.ModelChangeEntry;
-import com.goodspb.piji.coding.session.SessionEntry.ThinkingLevelChangeEntry;
-import com.goodspb.piji.session.SessionMessage;
+import com.goodspb.piji.session.SessionContext.ModelRef;
+import com.goodspb.piji.session.SessionEntry.BranchSummaryEntry;
+import com.goodspb.piji.session.SessionEntry.CompactionEntry;
+import com.goodspb.piji.session.SessionEntry.CustomMessageEntry;
+import com.goodspb.piji.session.SessionEntry.MessageEntry;
+import com.goodspb.piji.session.SessionEntry.ModelChangeEntry;
+import com.goodspb.piji.session.SessionEntry.ThinkingLevelChangeEntry;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;

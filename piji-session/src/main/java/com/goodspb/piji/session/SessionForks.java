@@ -1,14 +1,14 @@
-package com.goodspb.piji.coding.session;
+package com.goodspb.piji.session;
 
-import com.goodspb.piji.coding.session.SessionEntry.BranchSummaryEntry;
-import com.goodspb.piji.coding.session.SessionEntry.CompactionEntry;
-import com.goodspb.piji.coding.session.SessionEntry.CustomEntry;
-import com.goodspb.piji.coding.session.SessionEntry.CustomMessageEntry;
-import com.goodspb.piji.coding.session.SessionEntry.LabelEntry;
-import com.goodspb.piji.coding.session.SessionEntry.MessageEntry;
-import com.goodspb.piji.coding.session.SessionEntry.ModelChangeEntry;
-import com.goodspb.piji.coding.session.SessionEntry.ThinkingLevelChangeEntry;
-import com.goodspb.piji.coding.session.SessionEntry.UnknownEntry;
+import com.goodspb.piji.session.SessionEntry.BranchSummaryEntry;
+import com.goodspb.piji.session.SessionEntry.CompactionEntry;
+import com.goodspb.piji.session.SessionEntry.CustomEntry;
+import com.goodspb.piji.session.SessionEntry.CustomMessageEntry;
+import com.goodspb.piji.session.SessionEntry.LabelEntry;
+import com.goodspb.piji.session.SessionEntry.MessageEntry;
+import com.goodspb.piji.session.SessionEntry.ModelChangeEntry;
+import com.goodspb.piji.session.SessionEntry.ThinkingLevelChangeEntry;
+import com.goodspb.piji.session.SessionEntry.UnknownEntry;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;

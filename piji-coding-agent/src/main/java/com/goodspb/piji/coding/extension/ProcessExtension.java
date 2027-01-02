@@ -8,7 +8,7 @@ import com.goodspb.piji.ai.CancellationToken;
 import com.goodspb.piji.coding.CodingTool;
 import com.goodspb.piji.coding.internal.JsonRpcConnection;
 import com.goodspb.piji.coding.session.AgentEventJson;
-import com.goodspb.piji.coding.session.MessageJson;
+import com.goodspb.piji.session.MessageJson;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;

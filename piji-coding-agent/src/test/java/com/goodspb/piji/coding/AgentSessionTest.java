@@ -21,11 +21,16 @@ import com.goodspb.piji.ai.Tool;
 import com.goodspb.piji.ai.Transcripts;
 import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.ai.provider.FauxProvider;
-import com.goodspb.piji.coding.session.MessageJson;
-import com.goodspb.piji.coding.session.SessionContext;
-import com.goodspb.piji.coding.session.SessionEntry;
-import com.goodspb.piji.coding.session.SessionException;
+import com.goodspb.piji.coding.resources.Prompt;
+import com.goodspb.piji.coding.resources.ResourceSource;
+import com.goodspb.piji.coding.resources.Skill;
+import com.goodspb.piji.coding.resources.SkillInvocation;
+import com.goodspb.piji.coding.session.CodingMessageJson;
 import com.goodspb.piji.coding.session.SessionManager;
+import com.goodspb.piji.session.SessionContext;
+import com.goodspb.piji.session.SessionEntry;
+import com.goodspb.piji.session.SessionException;
+import com.goodspb.piji.session.SessionMessage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -33,11 +38,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
-import com.goodspb.piji.coding.resources.Prompt;
-import com.goodspb.piji.coding.resources.ResourceSource;
-import com.goodspb.piji.coding.resources.Skill;
-import com.goodspb.piji.coding.resources.SkillInvocation;
-import com.goodspb.piji.session.SessionMessage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -402,7 +402,7 @@ class AgentSessionTest {
     }
 
     private static String json(AgentMessage message) {
-        return MessageJson.encode(message).toString();
+        return CodingMessageJson.encode(message).toString();
     }
 
     private SessionOptions.Builder options() {

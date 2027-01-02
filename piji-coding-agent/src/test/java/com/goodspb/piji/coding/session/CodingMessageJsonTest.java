@@ -31,7 +31,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.JsonNodeFactory;
 
-class MessageJsonTest {
+class CodingMessageJsonTest {
 
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
     private static final JsonNodeFactory NODES = JsonNodeFactory.instance;
@@ -69,38 +69,38 @@ class MessageJsonTest {
                 new SessionMessage.CompactionSummary("earlier work", 5000, TIME));
 
         for (AgentMessage message : messages) {
-            JsonNode parsed = MAPPER.readTree(MAPPER.writeValueAsString(MessageJson.encode(message)));
-            assertThat(MessageJson.decode(parsed)).isEqualTo(message);
+            JsonNode parsed = MAPPER.readTree(MAPPER.writeValueAsString(CodingMessageJson.encode(message)));
+            assertThat(CodingMessageJson.decode(parsed)).isEqualTo(message);
         }
     }
 
     @Test
     void piShapesDecode() {
-        AgentMessage user = MessageJson.decode(MAPPER.readTree(
+        AgentMessage user = CodingMessageJson.decode(MAPPER.readTree(
                 "{\"role\":\"user\",\"content\":\"plain\",\"timestamp\":7}"));
         assertThat(user).isEqualTo(AgentMessage.of(
                 new UserMessage(List.of(new TextContent("plain")), Instant.ofEpochMilli(7))));
 
-        AgentMessage custom = MessageJson.decode(MAPPER.readTree(
+        AgentMessage custom = CodingMessageJson.decode(MAPPER.readTree(
                 "{\"role\":\"custom\",\"customType\":\"ext\",\"content\":\"hello\",\"display\":true,\"timestamp\":1}"));
         assertThat(custom).isEqualTo(new SessionMessage.CustomMessage(
                 "ext", List.of(new TextContent("hello")), true, null, Instant.ofEpochMilli(1)));
 
-        AgentMessage assistant = MessageJson.decode(MAPPER.readTree("{\"role\":\"assistant\",\"content\":["
+        AgentMessage assistant = CodingMessageJson.decode(MAPPER.readTree("{\"role\":\"assistant\",\"content\":["
                 + "{\"type\":\"text\",\"text\":\"a\",\"textSignature\":\"msg_1\"},{\"type\":\"text\",\"text\":\"b\"}],"
                 + "\"api\":\"openai-responses\",\"provider\":\"openai\",\"model\":\"m\",\"timestamp\":1}"));
         assertThat(((AssistantMessage) ((LlmMessage) assistant).message()).content()).containsExactly(new TextContent("a", "msg_1"), new TextContent("b"));
 
-        AgentMessage bash = MessageJson.decode(MAPPER.readTree("{\"role\":\"bashExecution\",\"command\":\"ls\","
+        AgentMessage bash = CodingMessageJson.decode(MAPPER.readTree("{\"role\":\"bashExecution\",\"command\":\"ls\","
                 + "\"output\":\"\",\"cancelled\":true,\"truncated\":false,\"timestamp\":1}"));
         assertThat(bash).isEqualTo(new CodingMessage.BashExecution(
                 "ls", "", null, true, false, null, null, false, Instant.ofEpochMilli(1)));
-        assertThat(MessageJson.encode(bash).has("exitCode")).isFalse();
-        assertThat(MessageJson.encode(bash).has("excludeFromContext")).isFalse();
+        assertThat(CodingMessageJson.encode(bash).has("exitCode")).isFalse();
+        assertThat(CodingMessageJson.encode(bash).has("excludeFromContext")).isFalse();
 
-        assertThatThrownBy(() -> MessageJson.decode(MAPPER.readTree("{\"role\":\"hookMessage\"}")))
+        assertThatThrownBy(() -> CodingMessageJson.decode(MAPPER.readTree("{\"role\":\"hookMessage\"}")))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> MessageJson.decode(MAPPER.readTree("{\"role\":\"assistant\",\"content\":[],"
+        assertThatThrownBy(() -> CodingMessageJson.decode(MAPPER.readTree("{\"role\":\"assistant\",\"content\":[],"
                 + "\"api\":\"nope\",\"provider\":\"p\",\"model\":\"m\"}")))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("unknown api");
     }

@@ -2,7 +2,7 @@ package com.goodspb.piji.evals;
 
 import com.goodspb.piji.ai.StopReason;
 import com.goodspb.piji.ai.Usage;
-import com.goodspb.piji.coding.session.MessageJson;
+import com.goodspb.piji.session.MessageJson;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;

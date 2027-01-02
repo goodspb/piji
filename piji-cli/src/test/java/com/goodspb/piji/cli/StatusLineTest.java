@@ -15,7 +15,7 @@ import com.goodspb.piji.ai.Usage;
 import com.goodspb.piji.ai.UsageCost;
 import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.ai.provider.FauxProvider;
-import com.goodspb.piji.coding.session.SessionEntry;
+import com.goodspb.piji.session.SessionEntry;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;

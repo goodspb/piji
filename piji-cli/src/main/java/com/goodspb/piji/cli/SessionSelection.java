@@ -1,8 +1,8 @@
 package com.goodspb.piji.cli;
 
-import com.goodspb.piji.coding.session.SessionException;
 import com.goodspb.piji.coding.session.SessionInfo;
 import com.goodspb.piji.coding.session.SessionManager;
+import com.goodspb.piji.session.SessionException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;

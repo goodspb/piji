@@ -1,10 +1,10 @@
-package com.goodspb.piji.coding.session;
+package com.goodspb.piji.session;
 
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 /**
- * A node of {@link SessionManager#tree()}.
+ * A node of {@link Session#tree()}.
  *
  * @param entry the entry
  * @param children the entries whose parent is this one, oldest first

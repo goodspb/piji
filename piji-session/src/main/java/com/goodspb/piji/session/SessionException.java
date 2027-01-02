@@ -1,8 +1,8 @@
-package com.goodspb.piji.coding.session;
+package com.goodspb.piji.session;
 
 import java.io.Serial;
 
-/** A session file could not be read, written or used. */
+/** A session could not be read, written or used. */
 public final class SessionException extends RuntimeException {
 
     @Serial
@@ -11,7 +11,7 @@ public final class SessionException extends RuntimeException {
     /**
      * Creates the exception.
      *
-     * @param message what went wrong, naming the file
+     * @param message what went wrong, naming the session or file
      */
     public SessionException(String message) {
         super(message);
@@ -20,7 +20,7 @@ public final class SessionException extends RuntimeException {
     /**
      * Creates the exception with a cause.
      *
-     * @param message what went wrong, naming the file
+     * @param message what went wrong, naming the session or file
      * @param cause the underlying error
      */
     public SessionException(String message, Throwable cause) {
