@@ -56,6 +56,8 @@ class InteractiveModeTest {
     @TempDir
     Path home;
 
+    /** A dumb terminal unless a test needs one that redraws. */
+    private String terminalType = Terminal.TYPE_DUMB;
     private FauxProvider faux = new FauxProvider();
     private final List<Context> requests = new CopyOnWriteArrayList<>();
     private final ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -75,7 +77,7 @@ class InteractiveModeTest {
                 new PrintStream(err, true, StandardCharsets.UTF_8),
                 lookup -> PijiAi.builder().provider(faux).build(),
                 ModelRegistry.empty().withModels(List.of(FauxProvider.SCRIPTED, FauxProvider.ECHO)),
-                () -> TerminalBuilder.builder().system(false).type(Terminal.TYPE_DUMB).attributes(attributes())
+                () -> TerminalBuilder.builder().system(false).type(terminalType).attributes(attributes())
                         .streams(keyboard, out).build(),
                 (command, input) -> {
                     copied.add(input);
@@ -397,6 +399,34 @@ class InteractiveModeTest {
         assertThat(userText(requests.get(3).messages().getLast())).isEqualTo("after");
         assertThat(output()).contains("Compacting context... (Esc to cancel)\nSteering: after\n\n[compaction]\n\n"
                 + "Compacted from ", " tokens (Ctrl+O to expand)\n\n", "?/128k", "> after\nanswer after\n");
+    }
+
+    @Test
+    void theIndicatorSpinsWhileARunIsInProgress() throws Exception {
+        terminalType = "xterm";
+        var started = new CountDownLatch(1);
+        CountDownLatch release = blockingReply("the answer", started);
+        CompletableFuture<Integer> code = start("--model", "faux/faux-1", "--no-session", "go");
+
+        await(() -> output().contains("Working (Esc to interrupt)"));
+        // Later frames redraw only the spinner.
+        await(() -> output().contains("⠋") && output().contains("⠙") && output().contains("⠹"));
+        release.countDown();
+        await(() -> statusCount() == 1);
+        keyboard.type("/quit\r");
+
+        assertThat(code.get()).isZero();
+        assertThat(output()).contains("the answer");
+    }
+
+    @Test
+    void aDumbTerminalGetsNoIndicator() throws Exception {
+        CompletableFuture<Integer> code = start("--model", "faux/echo", "--no-session", "go");
+        await(() -> statusCount() == 1);
+        keyboard.type("/quit\n");
+
+        assertThat(code.get()).isZero();
+        assertThat(output()).doesNotContain("Working");
     }
 
     @Test

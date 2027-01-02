@@ -1,5 +1,6 @@
 package com.goodspb.piji.cli;
 
+import com.goodspb.piji.agent.AgentEvent;
 import com.goodspb.piji.agent.AgentMessage;
 import com.goodspb.piji.agent.LlmMessage;
 import com.goodspb.piji.agent.QueuedMessages;
@@ -12,6 +13,7 @@ import com.goodspb.piji.agent.Subscription;
 import com.goodspb.piji.coding.AgentSession;
 import com.goodspb.piji.coding.BashResult;
 import com.goodspb.piji.coding.CodingMessage;
+import com.goodspb.piji.coding.CompactionEvent;
 import com.goodspb.piji.coding.compaction.CompactionException;
 import com.goodspb.piji.coding.resources.SkillInvocation;
 import com.goodspb.piji.coding.session.SessionManager;
@@ -29,9 +31,9 @@ import java.util.stream.Collectors;
 import org.jline.keymap.KeyMap;
 import org.jline.reader.Binding;
 import org.jline.reader.Candidate;
+import org.jline.reader.Completer;
 import org.jline.reader.EndOfFileException;
 import org.jline.reader.LineReader;
-import org.jline.reader.LineReaderBuilder;
 import org.jline.reader.Reference;
 import org.jline.reader.UserInterruptException;
 import org.jline.terminal.Terminal;
@@ -46,6 +48,8 @@ import org.jspecify.annotations.Nullable;
  * editor and twice within half a second exits, as do Ctrl+D on an empty editor and {@code /quit}; Shift+Tab
  * cycles the thinking level; Ctrl+P cycles the model and Ctrl+L starts {@code /model}; Ctrl+O and Ctrl+T toggle
  * tool output and thinking. After each run two status lines show the totals, as Pi's footer does.
+ *
+ * <p>While a run or a compaction is in progress, a {@link WorkingIndicator} spins above the prompt.
  *
  * <p>{@code /compact [instructions]} compacts the context in the background, as Pi does: Esc cancels it, and
  * messages typed meanwhile are sent once it ends.
@@ -87,6 +91,7 @@ final class InteractiveMode implements SessionCommands.Host {
     }
 
     private static final String PROMPT = "> ";
+    private static final String WORKING = "Working (Esc to interrupt)";
     private static final String MODEL_COMMAND = "/model";
     private static final String COMPACT_COMMAND = "/compact";
     private static final long DOUBLE_PRESS_NANOS = TimeUnit.MILLISECONDS.toNanos(500);
@@ -103,9 +108,12 @@ final class InteractiveMode implements SessionCommands.Host {
     private Subscription subscription = () -> { };
     /** Text for the editor at the next prompt. */
     private String draft = "";
-    private final LineReader reader;
+    private final PromptReader reader;
     private final EventPrinter printer;
     private final StatusLine status;
+    private final WorkingIndicator indicator;
+    /** Why a compaction is in progress, or {@code null} if none is. */
+    private volatile CompactionEvent.@Nullable Reason compacting;
     private final Object runLock = new Object();
     /** The prompts in progress; replaced under {@code runLock}, read from the reader's key bindings too. */
     private volatile CompletableFuture<Void> run = CompletableFuture.completedFuture(null);
@@ -122,29 +130,32 @@ final class InteractiveMode implements SessionCommands.Host {
         this.terminal = terminal;
         this.options = options;
         this.models = new ModelSwitcher(session, options.models(), options.defaultThinking());
-        this.reader = LineReaderBuilder.builder().terminal(terminal).appName("piji")
-                .completer((lineReader, line, candidates) -> {
-                    if (line.wordIndex() == 0 && line.word().startsWith("/")) {
-                        Help.names().forEach(command -> candidates.add(new Candidate(command)));
-                        Help.extensionNames(this.session.extensionCommands())
-                                .forEach(command -> candidates.add(new Candidate(command)));
-                        Help.promptNames(this.session.prompts(), this.session.extensionCommands())
-                                .forEach(command -> candidates.add(new Candidate(command)));
-                        Help.skillNames(this.session.skills())
-                                .forEach(command -> candidates.add(new Candidate(command)));
-                    } else if (line.wordIndex() == 1 && line.words().getFirst().equals(MODEL_COMMAND)) {
-                        models.names().forEach(name -> candidates.add(new Candidate(name)));
-                    }
-                })
-                .variable(LineReader.AMBIGUOUS_BINDING, ESCAPE_TIMEOUT_MILLIS)
-                // JLine would expand !! and !text from its history, as bash does; here they are shell commands.
-                .option(LineReader.Option.DISABLE_EVENT_EXPANSION, true)
-                .build();
+        this.reader = new PromptReader(terminal, "piji");
+        reader.setCompleter(completer());
+        reader.setVariable(LineReader.AMBIGUOUS_BINDING, ESCAPE_TIMEOUT_MILLIS);
+        // JLine would expand !! and !text from its history, as bash does; here they are shell commands.
+        reader.setOpt(LineReader.Option.DISABLE_EVENT_EXPANSION);
         this.printer = new EventPrinter(options.theme(), this::width, reader::printAbove);
         this.status = new StatusLine(options.theme());
+        this.indicator = new WorkingIndicator(options.theme(), this::activity, reader::showAbove);
         this.commands = new SessionCommands(this, options.theme(), options.sessionDir(), options.clipboard(),
                 Instant::now);
         bindKeys();
+    }
+
+    private Completer completer() {
+        return (lineReader, line, candidates) -> {
+            if (line.wordIndex() == 0 && line.word().startsWith("/")) {
+                Help.names().forEach(command -> candidates.add(new Candidate(command)));
+                Help.extensionNames(session.extensionCommands())
+                        .forEach(command -> candidates.add(new Candidate(command)));
+                Help.promptNames(session.prompts(), session.extensionCommands())
+                        .forEach(command -> candidates.add(new Candidate(command)));
+                Help.skillNames(session.skills()).forEach(command -> candidates.add(new Candidate(command)));
+            } else if (line.wordIndex() == 1 && line.words().getFirst().equals(MODEL_COMMAND)) {
+                models.names().forEach(name -> candidates.add(new Candidate(name)));
+            }
+        };
     }
 
     /**
@@ -331,6 +342,7 @@ final class InteractiveMode implements SessionCommands.Host {
                     printStatus();
                 }
             });
+            indicator.wake();
         }
     }
 
@@ -340,6 +352,7 @@ final class InteractiveMode implements SessionCommands.Host {
      */
     private void start(List<String> prompts, List<ImageContent> images, boolean show) {
         run = prompts(prompts, images, show);
+        indicator.wake();
     }
 
     private CompletableFuture<Void> prompts(List<String> prompts, List<ImageContent> images, boolean show) {
@@ -393,16 +406,43 @@ final class InteractiveMode implements SessionCommands.Host {
                 }
                 return prompts(texts, List.of(), true);
             });
+            indicator.wake();
         }
     }
 
     private Subscription subscribe(AgentSession target) {
-        Subscription events = target.subscribe(printer::accept);
-        Subscription compactions = target.subscribeCompaction(printer::accept);
+        compacting = null;
+        Subscription events = target.subscribe(event -> {
+            printer.accept(event);
+            if (event instanceof AgentEvent.AgentStart) {
+                // Also for a run an extension started.
+                indicator.wake();
+            }
+        });
+        Subscription compactions = target.subscribeCompaction(this::compaction);
         return () -> {
             events.close();
             compactions.close();
         };
+    }
+
+    /** The indicator shows that a compaction runs; a terminal that cannot redraw gets a printed line instead. */
+    private void compaction(CompactionEvent event) {
+        boolean start = event instanceof CompactionEvent.Start;
+        compacting = start ? event.reason() : null;
+        if (!start || !reader.canShowAbove()) {
+            printer.accept(event);
+        }
+        indicator.wake();
+    }
+
+    /** What the indicator says, or {@code null} when nothing is in progress. */
+    private @Nullable String activity() {
+        CompactionEvent.Reason reason = compacting;
+        if (reason != null) {
+            return EventPrinter.compacting(reason);
+        }
+        return running() ? WORKING : null;
     }
 
     /** Whether a prompt is in progress, or a run an extension started, say from an event handler. */

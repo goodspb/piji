@@ -10,6 +10,7 @@ import java.lang.ProcessBuilder.Redirect;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.jline.terminal.Terminal;
 import org.jline.terminal.TerminalBuilder;
 
 /** The {@code piji} entry point. */
@@ -37,7 +38,7 @@ public final class Main {
                 err,
                 env -> PijiAi.builder().environment(env).builtIns(PijiAi.httpClient(env)).build(),
                 ModelRegistry.builtIn(),
-                () -> TerminalBuilder.builder().system(true).build(),
+                Main::terminal,
                 Clipboard::runProcess,
                 System.getProperty("os.name", "")));
 
@@ -55,6 +56,15 @@ public final class Main {
         int code = cli.run(args);
         finished.set(true);
         System.exit(code);
+    }
+
+    /**
+     * The system terminal. By default JLine turns Ctrl+C into an interrupt and also passes the key on, so one press
+     * could count as two and exit; the editor binds the key itself, so the key alone is enough.
+     */
+    private static Terminal terminal() throws IOException {
+        System.setProperty(TerminalBuilder.PROP_SOFTWARE_SIGNALS, "false");
+        return TerminalBuilder.builder().system(true).build();
     }
 
     /**

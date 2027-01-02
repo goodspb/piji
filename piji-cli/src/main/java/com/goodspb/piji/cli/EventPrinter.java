@@ -336,16 +336,21 @@ final class EventPrinter {
         }
     }
 
+    /** What to show while a compaction runs. */
+    static String compacting(CompactionEvent.Reason reason) {
+        return switch (reason) {
+            case MANUAL -> "Compacting context... (Esc to cancel)";
+            case THRESHOLD -> "Auto-compacting... (Esc to cancel)";
+            case OVERFLOW -> "Context overflow detected, Auto-compacting... (Esc to cancel)";
+        };
+    }
+
     private void compaction(CompactionEvent event) {
         flushText();
         switch (event) {
             case CompactionEvent.Start start -> {
                 begin(Block.NOTICE);
-                out(theme.muted(switch (start.reason()) {
-                    case MANUAL -> "Compacting context... (Esc to cancel)";
-                    case THRESHOLD -> "Auto-compacting... (Esc to cancel)";
-                    case OVERFLOW -> "Context overflow detected, Auto-compacting... (Esc to cancel)";
-                }));
+                out(theme.muted(compacting(start.reason())));
             }
             case CompactionEvent.End end when end.aborted() -> {
                 begin(Block.NOTICE);
