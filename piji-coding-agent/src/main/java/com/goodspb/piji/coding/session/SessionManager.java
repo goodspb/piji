@@ -16,6 +16,7 @@ import com.goodspb.piji.coding.session.SessionEntry.LabelEntry;
 import com.goodspb.piji.coding.session.SessionEntry.MessageEntry;
 import com.goodspb.piji.coding.session.SessionEntry.ModelChangeEntry;
 import com.goodspb.piji.coding.session.SessionEntry.ThinkingLevelChangeEntry;
+import com.goodspb.piji.session.SessionMessage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -255,14 +256,14 @@ public final class SessionManager {
      * Appends a transcript message as a child of the leaf and moves the leaf to it. Compaction and branch
      * summaries have their own entries and cannot be appended this way.
      *
-     * @param message a model message, a {@link CodingMessage.CustomMessage} or a
+     * @param message a model message, a {@link SessionMessage.CustomMessage} or a
      *     {@link CodingMessage.BashExecution}
      * @return the new entry's id
      * @throws IllegalArgumentException for a summary message
      * @throws SessionException if the entry cannot be written; the session is then unchanged
      */
     public synchronized String appendMessage(AgentMessage message) {
-        if (message instanceof CodingMessage.CompactionSummary || message instanceof CodingMessage.BranchSummary) {
+        if (message instanceof SessionMessage.CompactionSummary || message instanceof SessionMessage.BranchSummary) {
             throw new IllegalArgumentException("Append summaries with appendCompaction or branchWithSummary");
         }
         return append(id -> new MessageEntry(id, leafId, now(), message));

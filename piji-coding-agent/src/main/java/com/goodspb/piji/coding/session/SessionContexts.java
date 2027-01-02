@@ -5,7 +5,6 @@ import com.goodspb.piji.agent.LlmMessage;
 import com.goodspb.piji.ai.AssistantMessage;
 import com.goodspb.piji.ai.SystemMessage;
 import com.goodspb.piji.ai.ThinkingLevel;
-import com.goodspb.piji.coding.CodingMessage;
 import com.goodspb.piji.coding.session.SessionContext.ModelRef;
 import com.goodspb.piji.coding.session.SessionEntry.BranchSummaryEntry;
 import com.goodspb.piji.coding.session.SessionEntry.CompactionEntry;
@@ -13,6 +12,7 @@ import com.goodspb.piji.coding.session.SessionEntry.CustomMessageEntry;
 import com.goodspb.piji.coding.session.SessionEntry.MessageEntry;
 import com.goodspb.piji.coding.session.SessionEntry.ModelChangeEntry;
 import com.goodspb.piji.coding.session.SessionEntry.ThinkingLevelChangeEntry;
+import com.goodspb.piji.session.SessionMessage;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -110,12 +110,12 @@ public final class SessionContexts {
     public static List<AgentMessage> messages(SessionEntry entry) {
         return switch (entry) {
             case MessageEntry e -> List.of(e.message());
-            case CustomMessageEntry e -> List.of(new CodingMessage.CustomMessage(
+            case CustomMessageEntry e -> List.of(new SessionMessage.CustomMessage(
                     e.customType(), e.content(), e.display(), e.details(), e.timestamp()));
             case BranchSummaryEntry e -> e.summary().isEmpty() ? List.of()
-                    : List.of(new CodingMessage.BranchSummary(e.summary(), e.fromId(), e.timestamp()));
+                    : List.of(new SessionMessage.BranchSummary(e.summary(), e.fromId(), e.timestamp()));
             case CompactionEntry e -> {
-                var summary = new CodingMessage.CompactionSummary(e.summary(), e.tokensBefore(), e.timestamp());
+                var summary = new SessionMessage.CompactionSummary(e.summary(), e.tokensBefore(), e.timestamp());
                 yield e.systemMessage() == null ? List.of(summary)
                         : List.of(AgentMessage.of(e.systemMessage()), summary);
             }

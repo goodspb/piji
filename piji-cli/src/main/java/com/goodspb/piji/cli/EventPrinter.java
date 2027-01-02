@@ -16,6 +16,7 @@ import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.coding.CodingMessage;
 import com.goodspb.piji.coding.resources.SkillInvocation;
 import com.goodspb.piji.coding.CompactionEvent;
+import com.goodspb.piji.session.SessionMessage;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -322,7 +323,7 @@ final class EventPrinter {
                     lastCollapsed = () -> tools.render(call, true).lines().forEach(this::out);
                 }
             }
-            case CodingMessage.CompactionSummary summary -> summary(summary.summary(), summary.tokensBefore());
+            case SessionMessage.CompactionSummary summary -> summary(summary.summary(), summary.tokensBefore());
             case CodingMessage.BashExecution execution -> {
                 ToolBlock.Rendered rendered = bash.render(execution, expandTools);
                 begin(Block.TOOL);

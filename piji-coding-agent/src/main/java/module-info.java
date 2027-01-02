@@ -1,8 +1,8 @@
 /**
- * Coding agent SDK on top of piji-agent: built-in file and shell tools, the system prompt and sessions.
+ * Coding agent SDK on top of piji-session: built-in file and shell tools, the system prompt and sessions.
  */
 module com.goodspb.piji.coding {
-    requires transitive com.goodspb.piji.agent;
+    requires transitive com.goodspb.piji.session;
     requires static transitive org.jspecify;
     requires org.snakeyaml.engine;
 

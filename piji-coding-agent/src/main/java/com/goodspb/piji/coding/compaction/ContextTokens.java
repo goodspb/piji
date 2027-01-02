@@ -16,6 +16,7 @@ import com.goodspb.piji.ai.Usage;
 import com.goodspb.piji.ai.UserContent;
 import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.coding.CodingMessage;
+import com.goodspb.piji.session.SessionMessage;
 import java.util.List;
 import java.util.Optional;
 import org.jspecify.annotations.Nullable;
@@ -76,11 +77,11 @@ public final class ContextTokens {
             case LlmMessage(UserMessage user) -> contentChars(user.content());
             case LlmMessage(AssistantMessage assistant) -> assistantChars(assistant.content());
             case LlmMessage(ToolResultMessage result) -> contentChars(result.content());
-            case CodingMessage.CustomMessage custom -> contentChars(custom.content());
+            case SessionMessage.CustomMessage custom -> contentChars(custom.content());
             case CodingMessage.BashExecution bash ->
                     bash.excludeFromContext() ? 0 : textChars(bash.command()) + textChars(bash.output());
-            case CodingMessage.BranchSummary summary -> textChars(summary.summary());
-            case CodingMessage.CompactionSummary summary -> textChars(summary.summary());
+            case SessionMessage.BranchSummary summary -> textChars(summary.summary());
+            case SessionMessage.CompactionSummary summary -> textChars(summary.summary());
             default -> 0;
         };
         return (chars + CHARS_PER_TOKEN - 1) / CHARS_PER_TOKEN;

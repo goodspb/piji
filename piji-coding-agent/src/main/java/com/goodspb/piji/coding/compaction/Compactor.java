@@ -9,7 +9,7 @@ import com.goodspb.piji.ai.StreamOptions;
 import com.goodspb.piji.ai.ToolCall;
 import com.goodspb.piji.ai.Usage;
 import com.goodspb.piji.ai.UserMessage;
-import com.goodspb.piji.coding.CodingMessage;
+import com.goodspb.piji.session.SessionMessage;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.node.ObjectNode;
@@ -101,7 +101,7 @@ public final class Compactor {
     }
 
     private static String serialize(List<AgentMessage> messages) {
-        return ConversationText.serialize(CodingMessage.convertToLlm(messages));
+        return ConversationText.serialize(SessionMessage.convertToLlm(messages));
     }
 
     /** Sends one summarization request and rejects responses that must not become a checkpoint. */

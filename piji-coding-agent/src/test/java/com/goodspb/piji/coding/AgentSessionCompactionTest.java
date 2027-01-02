@@ -28,6 +28,7 @@ import com.goodspb.piji.coding.compaction.ContextTokens;
 import com.goodspb.piji.coding.session.SessionEntry;
 import com.goodspb.piji.coding.session.SessionEntry.CompactionEntry;
 import com.goodspb.piji.coding.session.SessionManager;
+import com.goodspb.piji.session.SessionMessage;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -144,7 +145,7 @@ class AgentSessionCompactionTest {
         assertThat(lastUserText(requests.get(2))).startsWith("<conversation>\n[User]: tttt");
         assertThat(session.sessionManager().branchPath().getLast()).isInstanceOf(CompactionEntry.class);
         assertThat(session.state().messages()).anySatisfy(m -> assertThat(m)
-                .isInstanceOfSatisfying(CodingMessage.CompactionSummary.class,
+                .isInstanceOfSatisfying(SessionMessage.CompactionSummary.class,
                         summary -> assertThat(summary.summary()).isEqualTo("SUMMARY")));
         assertThat(assistantTexts(session)).containsExactly("second");
         assertThat(session.isCompacting()).isFalse();
@@ -363,7 +364,7 @@ class AgentSessionCompactionTest {
         reply("second");
         session.prompt(tokens(2000)).join();
         assertThat(events).isEmpty();
-        assertThat(session.state().messages()).noneMatch(CodingMessage.CompactionSummary.class::isInstance);
+        assertThat(session.state().messages()).noneMatch(SessionMessage.CompactionSummary.class::isInstance);
     }
 
     /**
@@ -419,7 +420,7 @@ class AgentSessionCompactionTest {
 
         var reopened = SessionManager.open(sessions.sessionFile(), dir, dir.resolve("sessions"));
         List<AgentMessage> context = reopened.buildContext().messages();
-        assertThat(context).element(1).isInstanceOf(CodingMessage.CompactionSummary.class);
+        assertThat(context).element(1).isInstanceOf(SessionMessage.CompactionSummary.class);
         assertThat(context.getLast()).isInstanceOfSatisfying(LlmMessage.class, last -> assertThat(
                 ((AssistantMessage) last.message()).text()).startsWith("answer to turn 30 "));
         assertThat(ContextTokens.sum(context)).isLessThan(SMALL.contextWindow());

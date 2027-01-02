@@ -22,6 +22,7 @@ import com.goodspb.piji.coding.CodingMessage;
 import com.goodspb.piji.coding.CompactionEvent;
 import com.goodspb.piji.coding.CompactionEvent.Reason;
 import com.goodspb.piji.coding.compaction.Compactor;
+import com.goodspb.piji.session.SessionMessage;
 import tools.jackson.databind.node.JsonNodeFactory;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -234,7 +235,7 @@ class EventPrinterTest {
 
     @Test
     void replayShowsACompactionSummary() {
-        printer.replay(List.of(new CodingMessage.CompactionSummary("done", 999, Instant.EPOCH),
+        printer.replay(List.of(new SessionMessage.CompactionSummary("done", 999, Instant.EPOCH),
                 AgentMessage.of(UserMessage.of("next"))));
 
         assertThat(lines).containsExactly("[compaction]", "", "Compacted from 999 tokens (Ctrl+O to expand)", "",

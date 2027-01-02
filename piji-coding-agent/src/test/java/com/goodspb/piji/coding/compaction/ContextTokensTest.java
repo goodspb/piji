@@ -16,7 +16,7 @@ import com.goodspb.piji.ai.ThinkingContent;
 import com.goodspb.piji.ai.Usage;
 import com.goodspb.piji.ai.UsageCost;
 import com.goodspb.piji.ai.UserMessage;
-import com.goodspb.piji.coding.CodingMessage;
+import com.goodspb.piji.session.SessionMessage;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -51,7 +51,7 @@ class ContextTokensTest {
         assertThat(ContextTokens.estimate(toolCalls(call("c1", "read", "文件"))))
                 .isEqualTo(("read{\"path\":\"\"}".length() + 2 * 4 + 3) / 4);
         assertThat(ContextTokens.estimate(AgentMessage.of(SystemMessage.of("你是助手")))).isEqualTo(4);
-        assertThat(ContextTokens.estimate(new CodingMessage.CompactionSummary("摘要", 10, Messages.TIME)))
+        assertThat(ContextTokens.estimate(new SessionMessage.CompactionSummary("摘要", 10, Messages.TIME)))
                 .isEqualTo(2);
     }
 

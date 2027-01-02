@@ -36,6 +36,7 @@ import com.goodspb.piji.coding.session.SessionContext.ModelRef;
 import com.goodspb.piji.coding.session.SessionEntry;
 import com.goodspb.piji.coding.session.SessionManager;
 import com.goodspb.piji.coding.tools.BashTool;
+import com.goodspb.piji.session.SessionMessage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
@@ -583,7 +584,7 @@ public final class AgentSession {
         if (event instanceof AgentEvent.MessageEnd(AgentMessage message)) {
             switch (message) {
                 case LlmMessage llm -> sessions.appendMessage(llm);
-                case CodingMessage.CustomMessage custom -> sessions.appendCustomMessageEntry(
+                case SessionMessage.CustomMessage custom -> sessions.appendCustomMessageEntry(
                         custom.customType(), custom.content(), custom.display(), custom.details());
                 default -> { }
             }

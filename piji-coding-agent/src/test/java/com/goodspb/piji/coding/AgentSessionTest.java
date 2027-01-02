@@ -37,6 +37,7 @@ import com.goodspb.piji.coding.resources.Prompt;
 import com.goodspb.piji.coding.resources.ResourceSource;
 import com.goodspb.piji.coding.resources.Skill;
 import com.goodspb.piji.coding.resources.SkillInvocation;
+import com.goodspb.piji.session.SessionMessage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -377,7 +378,7 @@ class AgentSessionTest {
                 .map(message -> ((TextContent) ((UserMessage) message).content().getFirst()).text())
                 .toList();
         assertThat(texts).containsExactly(
-                CodingMessage.COMPACTION_SUMMARY_PREFIX + "we fixed the bug" + CodingMessage.COMPACTION_SUMMARY_SUFFIX,
+                SessionMessage.COMPACTION_SUMMARY_PREFIX + "we fixed the bug" + SessionMessage.COMPACTION_SUMMARY_SUFFIX,
                 "kept question", "next");
     }
 

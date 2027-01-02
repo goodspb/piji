@@ -16,6 +16,7 @@ import com.goodspb.piji.coding.resources.Prompts;
 import com.goodspb.piji.coding.resources.Skill;
 import com.goodspb.piji.coding.resources.Skills;
 import com.goodspb.piji.coding.session.SessionManager;
+import com.goodspb.piji.session.SessionMessage;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
@@ -107,7 +108,7 @@ public record SessionOptions(
 
         private Builder(Model model) {
             this.agent = AgentOptions.builder(model).tools(CodingTools.defaults())
-                    .convertToLlm(CodingMessage::convertToLlm);
+                    .convertToLlm(SessionMessage::convertToLlm);
         }
 
         /**

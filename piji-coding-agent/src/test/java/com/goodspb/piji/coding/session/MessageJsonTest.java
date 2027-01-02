@@ -21,6 +21,7 @@ import com.goodspb.piji.ai.Usage;
 import com.goodspb.piji.ai.UsageCost;
 import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.coding.CodingMessage;
+import com.goodspb.piji.session.SessionMessage;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -59,13 +60,13 @@ class MessageJsonTest {
                         StopReason.ERROR, "boom", TIME)),
                 AgentMessage.of(new ToolResultMessage("call-1", "read", List.of(new TextContent("contents")),
                         NODES.objectNode().put("lines", 3), true, TIME)),
-                new CodingMessage.CustomMessage("note", List.of(new TextContent("fyi")), false,
+                new SessionMessage.CustomMessage("note", List.of(new TextContent("fyi")), false,
                         NODES.objectNode().put("k", 1), TIME),
                 new CodingMessage.BashExecution("ls", "a.txt", 0, false, false, null, null, false, TIME),
                 new CodingMessage.BashExecution("yes", "y", null, true, true, "/tmp/piji-bash.log", null, true, TIME),
                 new CodingMessage.BashExecution("big", "z", 1, false, true, null, "disk full", false, TIME),
-                new CodingMessage.BranchSummary("went elsewhere", "abcd1234", TIME),
-                new CodingMessage.CompactionSummary("earlier work", 5000, TIME));
+                new SessionMessage.BranchSummary("went elsewhere", "abcd1234", TIME),
+                new SessionMessage.CompactionSummary("earlier work", 5000, TIME));
 
         for (AgentMessage message : messages) {
             JsonNode parsed = MAPPER.readTree(MAPPER.writeValueAsString(MessageJson.encode(message)));
@@ -82,7 +83,7 @@ class MessageJsonTest {
 
         AgentMessage custom = MessageJson.decode(MAPPER.readTree(
                 "{\"role\":\"custom\",\"customType\":\"ext\",\"content\":\"hello\",\"display\":true,\"timestamp\":1}"));
-        assertThat(custom).isEqualTo(new CodingMessage.CustomMessage(
+        assertThat(custom).isEqualTo(new SessionMessage.CustomMessage(
                 "ext", List.of(new TextContent("hello")), true, null, Instant.ofEpochMilli(1)));
 
         AgentMessage assistant = MessageJson.decode(MAPPER.readTree("{\"role\":\"assistant\",\"content\":["
@@ -107,11 +108,11 @@ class MessageJsonTest {
     @Test
     void convertToLlmTurnsCodingMessagesIntoUserMessages() {
         AppMessage other = () -> "notice";
-        var custom = new CodingMessage.CustomMessage("ext", List.of(new TextContent("extra")), true, null, TIME);
-        var branch = new CodingMessage.BranchSummary("side quest", "root", TIME);
+        var custom = new SessionMessage.CustomMessage("ext", List.of(new TextContent("extra")), true, null, TIME);
+        var branch = new SessionMessage.BranchSummary("side quest", "root", TIME);
         var user = AgentMessage.of(UserMessage.of("hi"));
 
-        List<Message> converted = CodingMessage.convertToLlm(List.of(user, custom, other, branch));
+        List<Message> converted = SessionMessage.convertToLlm(List.of(user, custom, other, branch));
 
         assertThat(converted).hasSize(3);
         assertThat(converted.get(1)).isEqualTo(new UserMessage(List.of(new TextContent("extra")), TIME));
@@ -130,7 +131,7 @@ class MessageJsonTest {
         var lost = new CodingMessage.BashExecution("yes", "y", 0, false, true, null, "disk full", false, TIME);
         var hidden = new CodingMessage.BashExecution("env", "SECRET=1", 0, false, false, null, null, true, TIME);
 
-        List<Message> converted = CodingMessage.convertToLlm(List.of(ran, empty, failed, cancelled, cut, lost, hidden));
+        List<Message> converted = SessionMessage.convertToLlm(List.of(ran, empty, failed, cancelled, cut, lost, hidden));
 
         assertThat(converted).extracting(m -> ((TextContent) ((UserMessage) m).content().getFirst()).text())
                 .containsExactly(

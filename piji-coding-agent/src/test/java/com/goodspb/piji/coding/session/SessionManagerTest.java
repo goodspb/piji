@@ -12,12 +12,12 @@ import com.goodspb.piji.ai.TextContent;
 import com.goodspb.piji.ai.ThinkingLevel;
 import com.goodspb.piji.ai.Usage;
 import com.goodspb.piji.ai.UserMessage;
-import com.goodspb.piji.coding.CodingMessage;
 import com.goodspb.piji.coding.session.SessionContext.ModelRef;
 import com.goodspb.piji.coding.session.SessionEntry.CompactionEntry;
 import com.goodspb.piji.coding.session.SessionEntry.LabelEntry;
 import com.goodspb.piji.coding.session.SessionEntry.MessageEntry;
 import com.goodspb.piji.coding.session.SessionEntry.UnknownEntry;
+import com.goodspb.piji.session.SessionMessage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -110,11 +110,11 @@ class SessionManagerTest {
         List<AgentMessage> messages = session.buildContext().messages();
         assertThat(messages).extracting(SessionManagerTest::text)
                 .containsExactly("whole prompt", "summary of one and two", "three", "four", "five");
-        assertThat(messages.get(1)).isInstanceOf(CodingMessage.CompactionSummary.class);
-        assertThat(CodingMessage.convertToLlm(messages).get(1)).isInstanceOfSatisfying(UserMessage.class,
+        assertThat(messages.get(1)).isInstanceOf(SessionMessage.CompactionSummary.class);
+        assertThat(SessionMessage.convertToLlm(messages).get(1)).isInstanceOfSatisfying(UserMessage.class,
                 user -> assertThat(((TextContent) user.content().getFirst()).text())
-                        .isEqualTo(CodingMessage.COMPACTION_SUMMARY_PREFIX + "summary of one and two"
-                                + CodingMessage.COMPACTION_SUMMARY_SUFFIX));
+                        .isEqualTo(SessionMessage.COMPACTION_SUMMARY_PREFIX + "summary of one and two"
+                                + SessionMessage.COMPACTION_SUMMARY_SUFFIX));
 
         String newerKept = session.leafId();
         session.appendCompaction("second summary", newerKept, 99, null);
@@ -153,7 +153,7 @@ class SessionManagerTest {
 
         SessionContext context = session.buildContext();
         assertThat(context.messages()).extracting(SessionManagerTest::text).containsExactly("one", "tried something");
-        assertThat(context.messages().getLast()).isEqualTo(new CodingMessage.BranchSummary(
+        assertThat(context.messages().getLast()).isEqualTo(new SessionMessage.BranchSummary(
                 "tried something", left, session.entry(session.leafId()).orElseThrow().timestamp()));
         assertThatThrownBy(() -> session.appendMessage(context.messages().getLast()))
                 .isInstanceOf(IllegalArgumentException.class);
@@ -332,10 +332,10 @@ class SessionManagerTest {
 
     private static String text(AgentMessage message) {
         return switch (message) {
-            case CodingMessage.CompactionSummary summary -> summary.summary();
-            case CodingMessage.BranchSummary summary -> summary.summary();
+            case SessionMessage.CompactionSummary summary -> summary.summary();
+            case SessionMessage.BranchSummary summary -> summary.summary();
             default -> {
-                var llm = CodingMessage.convertToLlm(List.of(message)).getFirst();
+                var llm = SessionMessage.convertToLlm(List.of(message)).getFirst();
                 yield switch (llm) {
                     case UserMessage user -> ((TextContent) user.content().getFirst()).text();
                     case AssistantMessage assistant -> assistant.text();

@@ -11,6 +11,7 @@ import com.goodspb.piji.coding.CodingMessage;
 import com.goodspb.piji.coding.session.SessionContexts;
 import com.goodspb.piji.coding.session.SessionEntry;
 import com.goodspb.piji.coding.session.SessionEntry.CompactionEntry;
+import com.goodspb.piji.session.SessionMessage;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -237,10 +238,10 @@ public record CompactionPreparation(
             return switch (message) {
                 case LlmMessage(UserMessage user) -> true;
                 case LlmMessage(ToolResultMessage result) -> false;
-                case CodingMessage.CustomMessage custom -> true;
+                case SessionMessage.CustomMessage custom -> true;
                 case CodingMessage.BashExecution bash -> true;
-                case CodingMessage.BranchSummary summary -> true;
-                case CodingMessage.CompactionSummary summary -> true;
+                case SessionMessage.BranchSummary summary -> true;
+                case SessionMessage.CompactionSummary summary -> true;
                 default -> false;
             };
         }

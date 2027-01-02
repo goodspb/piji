@@ -13,6 +13,7 @@ rootProject.name = "piji"
 
 include("piji-ai")
 include("piji-agent")
+include("piji-session")
 include("piji-coding-agent")
 include("piji-cli")
 include("piji-evals")

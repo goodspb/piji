@@ -4,7 +4,7 @@ A release is driven by a tag. Pushing `v<version>` runs [`.github/workflows/rele
 which:
 
 1. builds the native binary on each platform and the JVM distribution, with the version from the tag;
-2. publishes `piji-ai`, `piji-agent` and `piji-coding-agent` to `build/staging-deploy` and runs
+2. publishes `piji-ai`, `piji-agent`, `piji-session` and `piji-coding-agent` to `build/staging-deploy` and runs
    [`scripts/consumer-check.sh`](../scripts/consumer-check.sh) against them;
 3. runs JReleaser ([`jreleaser.yml`](../jreleaser.yml)), which signs the libraries and uploads them to Maven
    Central, then creates the GitHub release and updates the Homebrew formula.

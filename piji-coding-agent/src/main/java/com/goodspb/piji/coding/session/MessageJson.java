@@ -21,6 +21,7 @@ import com.goodspb.piji.ai.UsageCost;
 import com.goodspb.piji.ai.UserContent;
 import com.goodspb.piji.ai.UserMessage;
 import com.goodspb.piji.coding.CodingMessage;
+import com.goodspb.piji.session.SessionMessage;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -42,8 +43,8 @@ public final class MessageJson {
     private MessageJson() {}
 
     /**
-     * Encodes a transcript message. An application message that is not a {@link CodingMessage} becomes an
-     * object with only its {@code role}.
+     * Encodes a transcript message. An application message that is not a {@link SessionMessage} or a
+     * {@link CodingMessage} becomes an object with only its {@code role}.
      *
      * @param message the message
      * @return the JSON object
@@ -51,11 +52,11 @@ public final class MessageJson {
     public static ObjectNode encode(AgentMessage message) {
         return switch (message) {
             case LlmMessage(Message llm) -> encode(llm);
-            case CodingMessage.CustomMessage custom -> custom(custom);
+            case SessionMessage.CustomMessage custom -> custom(custom);
             case CodingMessage.BashExecution bash -> bash(bash);
-            case CodingMessage.BranchSummary branch -> timestamp(NODES.objectNode().put("role", branch.kind())
+            case SessionMessage.BranchSummary branch -> timestamp(NODES.objectNode().put("role", branch.kind())
                     .put("summary", branch.summary()).put("fromId", branch.fromId()), branch.timestamp());
-            case CodingMessage.CompactionSummary compaction -> timestamp(NODES.objectNode()
+            case SessionMessage.CompactionSummary compaction -> timestamp(NODES.objectNode()
                     .put("role", compaction.kind()).put("summary", compaction.summary())
                     .put("tokensBefore", compaction.tokensBefore()), compaction.timestamp());
             case AppMessage app -> NODES.objectNode().put("role", app.kind());
@@ -95,13 +96,13 @@ public final class MessageJson {
             case "toolResult" -> AgentMessage.of(new ToolResultMessage(text(node, "toolCallId"),
                     text(node, "toolName"), userContents(node.get("content")), optionalNode(node, "details"),
                     node.path("isError").asBoolean(false), time(node)));
-            case "custom" -> new CodingMessage.CustomMessage(text(node, "customType"),
+            case "custom" -> new SessionMessage.CustomMessage(text(node, "customType"),
                     userContents(node.get("content")), node.path("display").asBoolean(true),
                     optionalNode(node, "details"), time(node));
             case "bashExecution" -> decodeBash(node);
-            case "branchSummary" -> new CodingMessage.BranchSummary(text(node, "summary"),
+            case "branchSummary" -> new SessionMessage.BranchSummary(text(node, "summary"),
                     node.path("fromId").asString("root"), time(node));
-            case "compactionSummary" -> new CodingMessage.CompactionSummary(text(node, "summary"),
+            case "compactionSummary" -> new SessionMessage.CompactionSummary(text(node, "summary"),
                     node.path("tokensBefore").asLong(0), time(node));
             default -> throw new IllegalArgumentException("unknown message role " + role);
         };
@@ -179,7 +180,7 @@ public final class MessageJson {
         return timestamp(node, message.timestamp());
     }
 
-    private static ObjectNode custom(CodingMessage.CustomMessage message) {
+    private static ObjectNode custom(SessionMessage.CustomMessage message) {
         var node = NODES.objectNode().put("role", message.kind()).put("customType", message.customType());
         withContent(node, message.content());
         node.put("display", message.display());
