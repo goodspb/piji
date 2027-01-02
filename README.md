@@ -35,7 +35,8 @@ dependencies {
 }
 ```
 
-Use `piji-coding-agent` for the coding tools and sessions, or `piji-ai` for the LLM API alone.
+Use `piji-session` (from 0.4.0) to keep conversations in your own database, `piji-coding-agent` for the coding
+tools, or `piji-ai` for the LLM API alone.
 
 ## Set up a model
 
@@ -148,6 +149,17 @@ curl -N -X POST localhost:8080/sessions/$id/messages -d '{"text": "What time is 
 ```
 
 It listens on the loopback address only and has no authentication; add your own before serving others.
+
+[`examples/chat-agent`](examples/chat-agent) is a support chat in the terminal with only `piji-session`. It keeps each
+chat in a file, goes on where it stopped when you start it again, and summarizes a chat that gets too long. Without
+a model it uses a scripted offline one with a tiny context window, so you see a summary after a few messages:
+
+```sh
+./gradlew -q --console=plain :examples:chat-agent:run --args="--chat ann"
+./gradlew -q --console=plain :examples:chat-agent:run --args="anthropic/claude-sonnet-5-5 --chat ann2"
+```
+
+To store conversations in your own database, see [docs/sessions.md](docs/sessions.md).
 
 Extensions add tools and commands to a coding session and react to its events. An extension implements
 `PijiExtension` and is passed to `SessionOptions.Builder.extensions`:

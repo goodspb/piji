@@ -1,6 +1,8 @@
 #!/bin/sh
-# Checks that a project outside this build can use the published libraries: copies examples/http-agent into a
-# fresh Gradle project that depends only on com.goodspb:piji-agent:<version>, then runs its tests.
+# Checks that a project outside this build can use the published libraries: copies each example below into a fresh
+# Gradle project that depends on a single piji library, then runs its tests.
+#   examples/http-agent  com.goodspb:piji-agent:<version>
+#   examples/chat-agent  com.goodspb:piji-session:<version>
 #
 # Usage: scripts/consumer-check.sh <version> [staging|central]
 #   staging  (default) resolves piji from build/staging-deploy, the repository JReleaser uploads; build it first
@@ -16,8 +18,10 @@ staging="$root/build/staging-deploy"
 
 case "$source" in
     staging)
-        [ -f "$staging/com/goodspb/piji-agent/$version/piji-agent-$version.pom" ] ||
-            { echo "No piji-agent $version in $staging; publish to the staging repository first" >&2; exit 1; }
+        for library in piji-agent piji-session; do
+            [ -f "$staging/com/goodspb/$library/$version/$library-$version.pom" ] ||
+                { echo "No $library $version in $staging; publish to the staging repository first" >&2; exit 1; }
+        done
         repository="maven { url = uri(\"$staging\") }"
         ;;
     central)
@@ -34,15 +38,22 @@ catalog() {
     sed -n "s/^$1 = \"\(.*\)\"$/\1/p" "$root/gradle/libs.versions.toml"
 }
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-cp -R "$root/examples/http-agent/src" "$work/src"
+root_work=$(mktemp -d)
+trap 'rm -rf "$root_work"' EXIT
 
-cat >"$work/settings.gradle.kts" <<EOF
+# check <example> <library>
+check() {
+    example=$1
+    library=$2
+    work="$root_work/$example"
+    mkdir "$work"
+    cp -R "$root/examples/$example/src" "$work/src"
+
+    cat >"$work/settings.gradle.kts" <<EOF
 rootProject.name = "piji-consumer-check"
 EOF
 
-cat >"$work/build.gradle.kts" <<EOF
+    cat >"$work/build.gradle.kts" <<EOF
 plugins {
     java
 }
@@ -59,8 +70,8 @@ java {
 }
 
 dependencies {
-    // The only piji dependency: piji-ai and Jackson come with it.
-    implementation("com.goodspb:piji-agent:$version")
+    // The only piji dependency: the libraries below it and Jackson come with it.
+    implementation("com.goodspb:$library:$version")
     // The example's package-info uses @NullMarked; annotations only, as in piji's own build.
     compileOnly("org.jspecify:jspecify:$(catalog jspecify)")
 
@@ -79,9 +90,13 @@ tasks.test {
 }
 EOF
 
-"$root/gradlew" -p "$work" --quiet test
-# A build that ran no tests would pass too, so count them.
-tests=$(cat "$work"/build/test-results/test/*.xml 2>/dev/null | sed -n 's/.*<testsuite [^>]*tests="\([0-9]*\)".*/\1/p' |
-    awk '{ sum += $1 } END { print sum + 0 }')
-[ "$tests" -gt 0 ] || { echo "No tests ran in the consumer project" >&2; exit 1; }
-echo "consumer check passed: $tests tests with com.goodspb:piji-agent:$version from $source"
+    "$root/gradlew" -p "$work" --quiet test
+    # A build that ran no tests would pass too, so count them.
+    tests=$(cat "$work"/build/test-results/test/*.xml 2>/dev/null | sed -n 's/.*<testsuite [^>]*tests="\([0-9]*\)".*/\1/p' |
+        awk '{ sum += $1 } END { print sum + 0 }')
+    [ "$tests" -gt 0 ] || { echo "No tests of $example ran in the consumer project" >&2; exit 1; }
+    echo "consumer check passed: $tests tests of $example with com.goodspb:$library:$version from $source"
+}
+
+check http-agent piji-agent
+check chat-agent piji-session

@@ -5,7 +5,8 @@ which:
 
 1. builds the native binary on each platform and the JVM distribution, with the version from the tag;
 2. publishes `piji-ai`, `piji-agent`, `piji-session` and `piji-coding-agent` to `build/staging-deploy` and runs
-   [`scripts/consumer-check.sh`](../scripts/consumer-check.sh) against them;
+   [`scripts/consumer-check.sh`](../scripts/consumer-check.sh) against them, which builds two of the examples on the
+   staged `piji-agent` and `piji-session`;
 3. runs JReleaser ([`jreleaser.yml`](../jreleaser.yml)), which signs the libraries and uploads them to Maven
    Central, then creates the GitHub release and updates the Homebrew formula.
 
