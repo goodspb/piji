@@ -31,11 +31,11 @@ Each module brings the ones below it, so an agent needs only `piji-agent`:
 
 ```kotlin
 dependencies {
-    implementation("com.goodspb:piji-agent:0.3.0")
+    implementation("com.goodspb:piji-agent:0.4.0")
 }
 ```
 
-Use `piji-session` (from 0.4.0) to keep conversations in your own database, `piji-coding-agent` for the coding
+Use `piji-session` to keep conversations in your own database, `piji-coding-agent` for the coding
 tools, or `piji-ai` for the LLM API alone.
 
 ## Set up a model
